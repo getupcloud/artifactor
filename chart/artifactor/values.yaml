@@ -6,7 +6,7 @@
 image:
   repository: ghcr.io/getupcloud/artifactor
   # tag follows the artifactor release version
-  tag: "0.7.0"
+  tag: "0.7.1"
   pullPolicy: IfNotPresent
 
 # -- Overrides the names generated from the chart/release name.

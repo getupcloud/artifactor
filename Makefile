@@ -56,7 +56,7 @@ run: ## Run locally against your kubeconfig (dev mode)
 export: ## Run a scan and export the full report (scan.html + sbom/ + grype/) to ./export/
 	rm -rf export && go run . scan --db-dir ./grype-db --export export
 
-bump: gitleaks ## Bump VERSION (Makefile) and the image tag (deploy/deployment.yaml)
+bump: gitleaks ## Bump VERSION (Makefile), the image tag (deploy/deployment.yaml) and the chart version (chart/artifactor)
 	@read -p 'Next version: ' -e -i "$(VERSION)" NEXT_VERSION
 	if [ "$(VERSION)" == "$$NEXT_VERSION" ]; then
 		echo "Error: same version"
@@ -64,7 +64,10 @@ bump: gitleaks ## Bump VERSION (Makefile) and the image tag (deploy/deployment.y
 	fi
 	sed -i -E 's|^(VERSION[[:space:]]*\?=[[:space:]]*).*|\1'"$$NEXT_VERSION"'|' Makefile
 	sed -i -E 's|(image:[[:space:]]*$(IMAGE_NAME):)[^ #]*|\1'"$$NEXT_VERSION"'|' deploy/deployment.yaml
-	git commit -m "Bump version $$NEXT_VERSION" Makefile deploy/deployment.yaml
+	sed -i -E 's|^(version:[[:space:]]*).*|\1'"$$NEXT_VERSION"'|' chart/artifactor/Chart.yaml
+	sed -i -E 's|^(appVersion:[[:space:]]*).*|\1"'"$$NEXT_VERSION"'"|' chart/artifactor/Chart.yaml
+	sed -i -E 's|(^[[:space:]]*tag:[[:space:]]*")[^"]*|\1'"$$NEXT_VERSION"'|' chart/artifactor/values.yaml
+	git commit -m "Bump version $$NEXT_VERSION" Makefile deploy/deployment.yaml chart/artifactor/Chart.yaml chart/artifactor/values.yaml
 
 release: ## Execute github release workflow
 	@read -p 'gh workflow run release ? [Y/n]: ' res

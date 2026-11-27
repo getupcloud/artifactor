@@ -6,8 +6,8 @@ description: >-
   UI with Prometheus metrics.
 type: application
 # chart version (bump together with the artifactor release)
-version: 0.7.0
-appVersion: "0.7.0"
+version: 0.7.1
+appVersion: "0.7.1"
 keywords:
   - cve
   - security

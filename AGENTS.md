@@ -61,13 +61,14 @@
 - `internal/vex/` — registro em memória dos documentos VEX enviados pela UI
   (temp file por doc para o processador do grype ler, resumo OpenVEX/CSAF).
 - `internal/metrics/` — endpoint Prometheus `GET /metrics` em listen separado
-  (text exposition, sem lib externa): `artifactor_image_status`,
+  (client oficial `prometheus/client_golang`: Go/process collectors +
+  registry; as séries derivadas do Store são emitidas por um
+  `prometheus.Collector` customizado a cada scrape): `artifactor_image_status`,
   `artifactor_image_vulnerabilities` e `artifactor_image_cve`, uma série
   por **instância de workload** (labels
   image/tag/status ou severity/fixed ou cve/severity +
   namespace/kind/object do workload — `kind/nome` vem do `Controller` da
-  descoberta; imagens sem workload ficam com os três vazios),
-  renderizadas do Store a cada scrape. O gauge
+  descoberta; imagens sem workload ficam com os três vazios). O gauge
   `artifactor_image_vulnerabilities{severity,fixed}` conta **CVEs
   distintas por severidade e fixabilidade** (`fixed="true"` = pelo menos
   um match da CVE tem `FixedIn`; maior severidade vence; VEX excluído) —
@@ -87,7 +88,27 @@
   suprimidos e não suprimidos conta nos dois). As CVEs são deduplicadas
   por imagem (uma série por CVE, não por pacote; quando os matches
   discordam, vale a maior criticidade), senão o Prometheus rejeitaria
-  séries duplicadas.
+  séries duplicadas. **Self-health** (issue #10): o Store é dono dos
+  instrumentos de ciclo de vida — `artifactor_scan_runs_total{result}`
+  (success/error/canceled via `FinishScan(scanner.ScanResult(err))`),
+  `artifactor_scan_duration_seconds` (histograma 30s–1h),
+  `artifactor_image_scan_errors_total{registry}` (acumulado no
+  `SetStats`) e `artifactor_grype_db_update_failures_total`
+  (`IncDBUpdateFailures`, chamado nos erros de init/refresh do banco) —
+  registrados pelo handler (`Store.MetricsCollectors()`); o collector
+  também emite `artifactor_build_info{version,goversion}` e, por scrape,
+  `artifactor_scan_in_progress` (de `IsScanning`),
+  `artifactor_last_successful_scan_timestamp_seconds`,
+  `artifactor_registry_scan_error_ratio{registry}` (do último
+  `Stats`) e `artifactor_grype_db_built_timestamp_seconds` (setado pelo
+  main com o `status.Built` do init/refresh do banco). Meta-alertas
+  associadas: `ArtifactorNoRecentScan` (só no chart, com
+  `scanInterval > 0`; 2× o intervalo), `ArtifactorGrypeDBStale`
+  (`prometheusRule.dbStaleAfter`, default 259200s), `ArtifactorRegistryErrors`
+  (`prometheusRule.registryErrorRatio`, default 0.2) e `ArtifactorDown`
+  (`up{job=~"serviceMonitor/<ns>/<fullname>/.+"}`; no tmpl do `install`
+  o NoRecentScan fica comentado — o `install` não configura
+  `SCAN_INTERVAL`).
 - `internal/registryauth/` — parsing de docker config, extração de authority.
 - `internal/ecr/` — cadeia de credenciais AWS (IRSA) para ECR.
 - `internal/gcp/` — token do metadata server do GKE (Workload Identity) para
@@ -422,4 +443,14 @@
   (`artifactor_image_vulnerabilities` + `--metrics-cve-detail`, default
   false no deployment/chart) e PrometheusRules do chart configuráveis
   (`prometheusRule.severities`, `fixableOnly`, `namespaceSelector`,
-  `excludeNamespaces`, `for`) sobre a contagem.)
+  `excludeNamespaces`, `for`) sobre a contagem, métricas de self-health
+  com o client oficial do Prometheus (`artifactor_build_info`,
+  collectors Go/process, `artifactor_scan_runs_total{result}`,
+  `artifactor_scan_duration_seconds`, `artifactor_scan_in_progress`,
+  `artifactor_last_successful_scan_timestamp_seconds`,
+  `artifactor_image_scan_errors_total{registry}`,
+  `artifactor_registry_scan_error_ratio{registry}`,
+  `artifactor_grype_db_built_timestamp_seconds` e
+  `artifactor_grype_db_update_failures_total`) + meta-alertas
+  `ArtifactorNoRecentScan`/`ArtifactorGrypeDBStale`/
+  `ArtifactorRegistryErrors`/`ArtifactorDown`.)

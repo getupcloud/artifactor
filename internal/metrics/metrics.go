@@ -1,18 +1,26 @@
-// Package metrics exposes the scan store as Prometheus metrics in the text
-// exposition format, served on a dedicated HTTP endpoint (GET /metrics) with
-// a listen address separate from the SPA server (--metrics-listen, defaults
-// 0.0.0.0:9090). The exposition is rendered from the store on every scrape
-// with no external dependency.
+// Package metrics exposes the scan store and artifactor's own health as
+// Prometheus metrics, served on a dedicated HTTP endpoint (GET /metrics)
+// with a listen address separate from the SPA server (--metrics-listen,
+// defaults 0.0.0.0:9090). The exposition is built with
+// github.com/prometheus/client_golang: the store-derived series are
+// gathered on every scrape by a custom collector (no cache — always the
+// current state of the store), alongside the standard Go runtime/process
+// collectors and the event-driven self-health instruments owned by the
+// store.
 package metrics
 
 import (
-	"bytes"
 	"fmt"
 	"net"
 	"net/http"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/collectors"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 
 	"github.com/getupcloud/artifactor/internal/k8s"
 	"github.com/getupcloud/artifactor/internal/scanner"
@@ -119,21 +127,29 @@ func splitImageRef(ref string) (name, tag string) {
 	return name, tag
 }
 
-// Handler serves the Prometheus metrics of the scan store.
+// Handler serves the Prometheus metrics of the scan store and of artifactor
+// itself (self-health).
 type Handler struct {
-	store *scanner.Store
-	// cveDetail enables the per-CVE series (artifactor_image_cve and
-	// artifactor_image_cve_vex_suppressed). When disabled, only the
-	// aggregated artifactor_image_vulnerabilities counts are rendered —
-	// enough for dashboards and alerts, at a much lower cardinality.
-	cveDetail bool
+	registry *prometheus.Registry
 }
 
-// New returns a metrics handler that renders the current state of the store
-// on every scrape (no cache: the exposition always reflects the store as it
-// is at request time).
-func New(store *scanner.Store, cveDetail bool) *Handler {
-	return &Handler{store: store, cveDetail: cveDetail}
+// New returns a metrics handler whose exposition is gathered on every
+// scrape (no cache: the store-derived series always reflect the store as it
+// is at request time). cveDetail enables the per-CVE series
+// (artifactor_image_cve and artifactor_image_cve_vex_suppressed); when
+// disabled, only the aggregated artifactor_image_vulnerabilities counts are
+// rendered — enough for dashboards and alerts, at a much lower cardinality.
+// version labels the artifactor_build_info gauge.
+func New(store *scanner.Store, cveDetail bool, version string) *Handler {
+	registry := prometheus.NewRegistry()
+	registry.MustRegister(
+		collectors.NewGoCollector(),
+		collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
+		buildInfoGauge(version),
+		&storeCollector{store: store, cveDetail: cveDetail},
+	)
+	registry.MustRegister(store.MetricsCollectors()...)
+	return &Handler{registry: registry}
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -141,30 +157,71 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
-	_, _ = w.Write(h.render())
+	promhttp.HandlerFor(h.registry, promhttp.HandlerOpts{}).ServeHTTP(w, r)
 }
 
-// label is one Prometheus label of a sample.
-type label struct {
-	name  string
-	value string
+// buildInfoGauge is artifactor_build_info{version,goversion} = 1.
+func buildInfoGauge(version string) *prometheus.GaugeVec {
+	g := prometheus.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "artifactor_build_info",
+		Help: "Build information of the artifactor binary (1 = present).",
+	}, []string{"version", "goversion"})
+	g.WithLabelValues(version, runtime.Version()).Set(1)
+	return g
 }
 
-// render builds the full text exposition of the store: one
-// artifactor_image_status series per known image per workload instance and
-// one artifactor_image_cve series per deduplicated CVE of scanned images per
-// workload instance, all carrying image (repository URL without tag), tag,
-// namespace, kind and object (the workload running the image; empty when
-// the image is not attached to a cluster object, e.g. --from-sbom) as
-// labels. The scan time is NOT a label (it changed on every rescan and
-// recreated every series, re-firing alerts): it lives in the separate
-// artifactor_image_last_scan_timestamp_seconds gauge (Unix seconds, one
-// series per scanned image; omitted when never scanned). Series are sorted
-// for a deterministic output.
-func (h *Handler) render() []byte {
-	var statusLines, vulnLines, cveLines, vexSuppressedLines, lastScanLines []string
-	for _, res := range h.store.Snapshot("") {
+// storeCollector gathers the scrape-time series derived from the store: the
+// per-image artifactor_image_* metrics (same names, labels and semantics as
+// the previous hand-written exposition) and the self-health gauges read
+// from the store state (scan in progress, last successful scan, registry
+// error ratios of the last run, grype DB built timestamp). Descriptor label
+// orders are alphabetical so the exposition is deterministic.
+type storeCollector struct {
+	store     *scanner.Store
+	cveDetail bool
+}
+
+var (
+	imageStatusDesc = prometheus.NewDesc("artifactor_image_status",
+		"Scan status of each container image known to artifactor, per workload instance (1 = the image is in this state; namespace/kind/object identify the workload running it, empty when there is none).",
+		[]string{"image", "kind", "namespace", "object", "status", "tag"}, nil)
+	imageVulnsDesc = prometheus.NewDesc("artifactor_image_vulnerabilities",
+		"Count of distinct CVEs of a scanned container image, per workload instance, bucketed by severity and whether a known fix exists (fixed=\"true\"/\"false\"). VEX-suppressed CVEs are excluded.",
+		[]string{"fixed", "image", "kind", "namespace", "object", "severity", "tag"}, nil)
+	imageCVEDesc = prometheus.NewDesc("artifactor_image_cve",
+		"CVE found in a scanned container image, per workload instance running it (1 = present).",
+		[]string{"cve", "image", "kind", "namespace", "object", "severity", "tag"}, nil)
+	imageVexDesc = prometheus.NewDesc("artifactor_image_cve_vex_suppressed",
+		"CVE of a scanned container image suppressed by a VEX document (not_affected or fixed; 1 = present). These do not appear in artifactor_image_cve, so they do not fire alerts.",
+		[]string{"cve", "image", "tag", "vex_status"}, nil)
+	imageLastScanDesc = prometheus.NewDesc("artifactor_image_last_scan_timestamp_seconds",
+		"Last successful scan time of each scanned container image, in Unix seconds (no series = never scanned).",
+		[]string{"image", "tag"}, nil)
+	scanInProgressDesc = prometheus.NewDesc("artifactor_scan_in_progress",
+		"Whether a scan run is in progress (1) or idle (0).", nil, nil)
+	lastSuccessfulScanDesc = prometheus.NewDesc("artifactor_last_successful_scan_timestamp_seconds",
+		"Time of the last scan run that completed successfully, in Unix seconds (no series = never succeeded).", nil, nil)
+	registryErrorRatioDesc = prometheus.NewDesc("artifactor_registry_scan_error_ratio",
+		"Registry access error rate of the last scan run, per registry (0..1).",
+		[]string{"registry"}, nil)
+	grypeDBBuiltDesc = prometheus.NewDesc("artifactor_grype_db_built_timestamp_seconds",
+		"Build timestamp of the grype vulnerability database in use, in Unix seconds (no series = unknown).", nil, nil)
+)
+
+func (c *storeCollector) Describe(ch chan<- *prometheus.Desc) {
+	ch <- imageStatusDesc
+	ch <- imageVulnsDesc
+	ch <- imageCVEDesc
+	ch <- imageVexDesc
+	ch <- imageLastScanDesc
+	ch <- scanInProgressDesc
+	ch <- lastSuccessfulScanDesc
+	ch <- registryErrorRatioDesc
+	ch <- grypeDBBuiltDesc
+}
+
+func (c *storeCollector) Collect(ch chan<- prometheus.Metric) {
+	for _, res := range c.store.Snapshot("") {
 		name, tag := splitImageRef(res.Image)
 		// CVEs suppressed by a VEX document (not_affected/fixed) do not
 		// count for the alerts: they are rendered in the separate
@@ -179,96 +236,44 @@ func (h *Handler) render() []byte {
 		}
 		for _, inst := range insts {
 			kind, object := splitController(inst.Controller)
-			statusLines = append(statusLines, formatSample("artifactor_image_status", []label{
-				{"image", name},
-				{"tag", tag},
-				{"status", res.Status},
-				{"namespace", inst.Namespace},
-				{"kind", kind},
-				{"object", object},
-			}))
-			for _, c := range counts {
-				vulnLines = append(vulnLines, formatSampleValue("artifactor_image_vulnerabilities", []label{
-					{"image", name},
-					{"tag", tag},
-					{"namespace", inst.Namespace},
-					{"kind", kind},
-					{"object", object},
-					{"severity", c.severity},
-					{"fixed", c.fixed},
-				}, strconv.Itoa(c.count)))
+			ch <- prometheus.MustNewConstMetric(imageStatusDesc, prometheus.GaugeValue, 1,
+				name, kind, inst.Namespace, object, res.Status, tag)
+			for _, vc := range counts {
+				ch <- prometheus.MustNewConstMetric(imageVulnsDesc, prometheus.GaugeValue, float64(vc.count),
+					vc.fixed, name, kind, inst.Namespace, object, vc.severity, tag)
 			}
-			if h.cveDetail {
-				for _, c := range cves {
-					cveLines = append(cveLines, formatSample("artifactor_image_cve", []label{
-						{"image", name},
-						{"tag", tag},
-						{"cve", c.ID},
-						{"severity", c.Severity},
-						{"namespace", inst.Namespace},
-						{"kind", kind},
-						{"object", object},
-					}))
+			if c.cveDetail {
+				for _, cve := range cves {
+					ch <- prometheus.MustNewConstMetric(imageCVEDesc, prometheus.GaugeValue, 1,
+						cve.ID, name, kind, inst.Namespace, object, cve.Severity, tag)
 				}
 			}
 		}
-		if h.cveDetail {
-			for _, c := range suppressed {
-				vexSuppressedLines = append(vexSuppressedLines, formatSample("artifactor_image_cve_vex_suppressed", []label{
-					{"image", name},
-					{"tag", tag},
-					{"cve", c.ID},
-					{"vex_status", c.VexStatus},
-				}))
+		if c.cveDetail {
+			for _, cve := range suppressed {
+				ch <- prometheus.MustNewConstMetric(imageVexDesc, prometheus.GaugeValue, 1,
+					cve.ID, name, tag, cve.VexStatus)
 			}
 		}
 		if res.ScannedAt != nil {
-			lastScanLines = append(lastScanLines, formatSampleValue("artifactor_image_last_scan_timestamp_seconds", []label{
-				{"image", name},
-				{"tag", tag},
-			}, strconv.FormatInt(res.ScannedAt.Unix(), 10)))
+			ch <- prometheus.MustNewConstMetric(imageLastScanDesc, prometheus.GaugeValue, float64(res.ScannedAt.Unix()),
+				name, tag)
 		}
 	}
-	sort.Strings(statusLines)
-	sort.Strings(vulnLines)
-	sort.Strings(cveLines)
-	sort.Strings(vexSuppressedLines)
-	sort.Strings(lastScanLines)
-
-	var buf bytes.Buffer
-	buf.WriteString("# HELP artifactor_image_status Scan status of each container image known to artifactor, per workload instance (1 = the image is in this state; namespace/kind/object identify the workload running it, empty when there is none).\n")
-	buf.WriteString("# TYPE artifactor_image_status gauge\n")
-	for _, line := range statusLines {
-		buf.WriteString(line)
-		buf.WriteByte('\n')
+	inProgress := 0.0
+	if c.store.IsScanning() {
+		inProgress = 1
 	}
-	buf.WriteString("# HELP artifactor_image_vulnerabilities Count of distinct CVEs of a scanned container image, per workload instance, bucketed by severity and whether a known fix exists (fixed=\"true\"/\"false\"). VEX-suppressed CVEs are excluded.\n")
-	buf.WriteString("# TYPE artifactor_image_vulnerabilities gauge\n")
-	for _, line := range vulnLines {
-		buf.WriteString(line)
-		buf.WriteByte('\n')
+	ch <- prometheus.MustNewConstMetric(scanInProgressDesc, prometheus.GaugeValue, inProgress)
+	if t := c.store.LastSuccessfulScan(); t != nil {
+		ch <- prometheus.MustNewConstMetric(lastSuccessfulScanDesc, prometheus.GaugeValue, float64(t.Unix()))
 	}
-	if h.cveDetail {
-		buf.WriteString("# HELP artifactor_image_cve CVE found in a scanned container image, per workload instance running it (1 = present).\n")
-		buf.WriteString("# TYPE artifactor_image_cve gauge\n")
-		for _, line := range cveLines {
-			buf.WriteString(line)
-			buf.WriteByte('\n')
-		}
-		buf.WriteString("# HELP artifactor_image_cve_vex_suppressed CVE of a scanned container image suppressed by a VEX document (not_affected or fixed; 1 = present). These do not appear in artifactor_image_cve, so they do not fire alerts.\n")
-		buf.WriteString("# TYPE artifactor_image_cve_vex_suppressed gauge\n")
-		for _, line := range vexSuppressedLines {
-			buf.WriteString(line)
-			buf.WriteByte('\n')
-		}
+	for _, rs := range c.store.Stats().Registries {
+		ch <- prometheus.MustNewConstMetric(registryErrorRatioDesc, prometheus.GaugeValue, rs.ErrorRate, rs.Registry)
 	}
-	buf.WriteString("# HELP artifactor_image_last_scan_timestamp_seconds Last successful scan time of each scanned container image, in Unix seconds (no series = never scanned).\n")
-	buf.WriteString("# TYPE artifactor_image_last_scan_timestamp_seconds gauge\n")
-	for _, line := range lastScanLines {
-		buf.WriteString(line)
-		buf.WriteByte('\n')
+	if t := c.store.GrypeDBBuilt(); t != nil {
+		ch <- prometheus.MustNewConstMetric(grypeDBBuiltDesc, prometheus.GaugeValue, float64(t.Unix()))
 	}
-	return buf.Bytes()
 }
 
 // vulnCount is one severity/fixed bucket of the artifactor_image_vulnerabilities
@@ -392,43 +397,4 @@ func splitController(controller string) (kind, object string) {
 		return controller[:i], controller[i+1:]
 	}
 	return "", ""
-}
-
-// formatSample renders one exposition line "name{label="value",...} 1" with
-// the labels sorted by name for a deterministic output.
-func formatSample(name string, labels []label) string {
-	return formatSampleValue(name, labels, "1")
-}
-
-// formatSampleValue renders one exposition line "name{label="value",...} v"
-// with the labels sorted by name for a deterministic output.
-func formatSampleValue(name string, labels []label, value string) string {
-	sort.Slice(labels, func(i, j int) bool { return labels[i].name < labels[j].name })
-	var b strings.Builder
-	b.WriteString(name)
-	b.WriteByte('{')
-	for i, l := range labels {
-		if i > 0 {
-			b.WriteByte(',')
-		}
-		b.WriteString(l.name)
-		b.WriteString(`="`)
-		b.WriteString(escapeLabel(l.value))
-		b.WriteByte('"')
-	}
-	b.WriteString("} ")
-	b.WriteString(value)
-	return b.String()
-}
-
-// escapeLabel escapes a label value per the Prometheus text exposition
-// format: backslash, double quote and newline.
-func escapeLabel(v string) string {
-	if !strings.ContainsAny(v, "\\\"\n") {
-		return v
-	}
-	v = strings.ReplaceAll(v, `\`, `\\`)
-	v = strings.ReplaceAll(v, `"`, `\"`)
-	v = strings.ReplaceAll(v, "\n", `\n`)
-	return v
 }

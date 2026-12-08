@@ -33,6 +33,7 @@ import (
 	syftPkg "github.com/anchore/syft/syft/pkg"
 	"github.com/anchore/syft/syft/sbom"
 	"github.com/anchore/syft/syft/source"
+	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/getupcloud/artifactor/internal/azure"
 	"github.com/getupcloud/artifactor/internal/ecr"
@@ -172,10 +173,62 @@ type Store struct {
 	scanStartedAt *time.Time // when the current (or last) scan run started
 	dbError       string
 	stats         ScanStats
+
+	// Self-health metrics: the event-driven instruments are created here
+	// and registered by the metrics handler (MetricsCollectors); the
+	// scrape-time series (scan_in_progress, last successful scan, registry
+	// error ratio, DB built) are rendered from the state below.
+	scanRunsTotal      *prometheus.CounterVec // artifactor_scan_runs_total{result}
+	scanDuration       prometheus.Histogram   // artifactor_scan_duration_seconds
+	imageScanErrors    *prometheus.CounterVec // artifactor_image_scan_errors_total{registry}
+	dbUpdateFailures   prometheus.Counter     // artifactor_grype_db_update_failures_total
+	lastSuccessfulScan *time.Time
+	grypeDBBuilt       *time.Time
 }
 
 func NewStore() *Store {
-	return &Store{results: map[string]*Result{}}
+	return &Store{
+		results: map[string]*Result{},
+		scanRunsTotal: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "artifactor_scan_runs_total",
+			Help: "Completed scan runs by result (success, error or canceled).",
+		}, []string{"result"}),
+		scanDuration: prometheus.NewHistogram(prometheus.HistogramOpts{
+			Name:    "artifactor_scan_duration_seconds",
+			Help:    "Duration of completed scan runs, in seconds.",
+			Buckets: []float64{30, 60, 120, 300, 600, 900, 1800, 3600},
+		}),
+		imageScanErrors: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "artifactor_image_scan_errors_total",
+			Help: "Registry access failures per registry, accumulated over scan runs.",
+		}, []string{"registry"}),
+		dbUpdateFailures: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "artifactor_grype_db_update_failures_total",
+			Help: "Failed grype vulnerability database update checks.",
+		}),
+	}
+}
+
+// MetricsCollectors returns the self-health instruments of the store, for
+// registration in a Prometheus registry (done by the metrics handler). The
+// scrape-time series derived from the store state are emitted by the
+// handler's custom collector instead.
+func (s *Store) MetricsCollectors() []prometheus.Collector {
+	return []prometheus.Collector{s.scanRunsTotal, s.scanDuration, s.imageScanErrors, s.dbUpdateFailures}
+}
+
+// ScanResult classifies a scan run error into the result label of
+// artifactor_scan_runs_total: success, error or canceled (the run was
+// canceled via CancelScan and RunOnce returned context.Canceled).
+func ScanResult(err error) string {
+	switch {
+	case err == nil:
+		return "success"
+	case errors.Is(err, context.Canceled):
+		return "canceled"
+	default:
+		return "error"
+	}
 }
 
 // SetImages replaces the set of known images, keeping existing results.
@@ -337,14 +390,69 @@ func (s *Store) CancelScan() bool {
 	return true
 }
 
-func (s *Store) FinishScan() {
+// FinishScan closes a scan run and records its result ("success", "error"
+// or "canceled" — see ScanResult) into the self-health metrics: one
+// artifactor_scan_runs_total increment, the run duration in
+// artifactor_scan_duration_seconds and, for successful runs, the
+// artifactor_last_successful_scan_timestamp_seconds timestamp.
+func (s *Store) FinishScan(result string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.scanRunsTotal.WithLabelValues(result).Inc()
+	if s.scanStartedAt != nil {
+		s.scanDuration.Observe(time.Since(*s.scanStartedAt).Seconds())
+	}
 	s.scanning = false
 	s.cancelling = false
 	s.scanCancel = nil
 	now := time.Now().UTC()
 	s.lastScanDone = &now
+	if result == "success" {
+		s.lastSuccessfulScan = &now
+	}
+}
+
+// LastSuccessfulScan returns when the last scan run ended successfully, nil
+// when no scan ever succeeded.
+func (s *Store) LastSuccessfulScan() *time.Time {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.lastSuccessfulScan == nil {
+		return nil
+	}
+	t := *s.lastSuccessfulScan
+	return &t
+}
+
+// SetGrypeDBBuilt records the build timestamp of the grype vulnerability
+// database currently in use (artifactor_grype_db_built_timestamp_seconds).
+func (s *Store) SetGrypeDBBuilt(t *time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if t == nil {
+		s.grypeDBBuilt = nil
+		return
+	}
+	v := *t
+	s.grypeDBBuilt = &v
+}
+
+// GrypeDBBuilt returns the build timestamp of the grype vulnerability
+// database currently in use, nil when unknown.
+func (s *Store) GrypeDBBuilt() *time.Time {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.grypeDBBuilt == nil {
+		return nil
+	}
+	t := *s.grypeDBBuilt
+	return &t
+}
+
+// IncDBUpdateFailures increments artifactor_grype_db_update_failures_total
+// (a grype DB update check failed).
+func (s *Store) IncDBUpdateFailures() {
+	s.dbUpdateFailures.Inc()
 }
 
 // IsCancelling reports whether a cancel was requested and the scan run has
@@ -392,11 +500,16 @@ func (s *Store) SetDBError(err string) {
 	s.dbError = err
 }
 
-// SetStats records the metrics of the last completed scan run.
+// SetStats records the metrics of the last completed scan run and
+// accumulates the registry access failures into the
+// artifactor_image_scan_errors_total{registry} counter.
 func (s *Store) SetStats(st ScanStats) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.stats = st
+	for _, rs := range st.Registries {
+		s.imageScanErrors.WithLabelValues(rs.Registry).Add(float64(rs.Errors))
+	}
 }
 
 // Stats returns the metrics of the last completed scan run.

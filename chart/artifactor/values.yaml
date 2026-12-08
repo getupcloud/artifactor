@@ -147,8 +147,10 @@ serviceMonitor:
   interval: 60s
 
 prometheusRule:
-  # -- Create the PrometheusRule with alerts on the CVE counts (requires
-  # the monitoring.coreos.com CRDs). One rule is rendered per severity.
+  # -- Create the PrometheusRule with alerts on the CVE counts and on
+  # artifactor's own health (requires the monitoring.coreos.com CRDs).
+  # One rule is rendered per severity; the self-health meta-alerts (no
+  # recent scan, stale DB, registry errors, endpoint down) are included.
   enabled: false
   # -- Severities the alerts cover (one rule each).
   severities:
@@ -164,3 +166,9 @@ prometheusRule:
   excludeNamespaces: ""
   # -- How long the condition must hold before the alert fires.
   for: 5m
+  # -- Alert when the grype vulnerability database was built more than
+  # this many seconds ago (default 259200 = 3 days).
+  dbStaleAfter: 259200
+  # -- Alert when a registry's access error ratio (last scan) exceeds this
+  # value (0..1; default 0.2 = 20%).
+  registryErrorRatio: 0.2

@@ -1195,7 +1195,7 @@ func TestScanCancelEndpoint(t *testing.T) {
 	if out["cancelling"] != true {
 		t.Errorf("cancelling = %v, want true", out["cancelling"])
 	}
-	store.FinishScan()
+	store.FinishScan("canceled")
 	rec, out = doJSON(t, h, http.MethodGet, "/api/status", nil)
 	if out["cancelling"] != false {
 		t.Errorf("cancelling after finish = %v, want false", out["cancelling"])

@@ -1061,9 +1061,10 @@ func (s *Server) handleScan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	go func() {
-		defer s.opts.Store.FinishScan()
 		defer cancel()
-		if err := s.opts.Scanner.RunOnce(scanCtx, client); err != nil && err != context.Canceled {
+		err := s.opts.Scanner.RunOnce(scanCtx, client)
+		s.opts.Store.FinishScan(scanner.ScanResult(err))
+		if err != nil && err != context.Canceled {
 			s.opts.Store.SetDBError(err.Error())
 		} else if err == nil {
 			s.SaveHistory()

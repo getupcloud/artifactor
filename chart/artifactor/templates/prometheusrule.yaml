@@ -24,4 +24,50 @@ spec:
               {{ $labels.namespace }} has {{ $value }} {{ $labels.severity }} CVE(s).
               Last scan: {{ with query (printf "artifactor_image_last_scan_timestamp_seconds{image=\"%s\",tag=\"%s\"}" $labels.image $labels.tag) }}{{ with index . 0 }}{{ . | value | humanizeTimestamp }}{{ end }}{{ end }}.` }}
         {{- end }}
+        {{- if gt (.Values.scanInterval | int) 0 }}
+        # no successful scan within 2x the configured scanInterval (only
+        # rendered when a periodic scan interval is set)
+        - alert: ArtifactorNoRecentScan
+          expr: (time() - artifactor_last_successful_scan_timestamp_seconds) > {{ mul 2 (.Values.scanInterval | int) }}
+          for: {{ $.Values.prometheusRule.for }}
+          labels:
+            severity: warning
+          annotations:
+            summary: No successful artifactor scan in the last {{ mul 2 (.Values.scanInterval | int) }} seconds
+            description: >-
+              {{ `The last successful scan finished {{ $value | humanizeDuration }} ago
+              ({{ with query "artifactor_last_successful_scan_timestamp_seconds" }}{{ with index . 0 }}{{ . | value | humanizeTimestamp }}{{ end }}{{ end }}):
+              the scanner may be broken, not the cluster free of CVEs.` }}
+        {{- end }}
+        - alert: ArtifactorGrypeDBStale
+          expr: (time() - artifactor_grype_db_built_timestamp_seconds) > {{ $.Values.prometheusRule.dbStaleAfter }}
+          for: {{ $.Values.prometheusRule.for }}
+          labels:
+            severity: warning
+          annotations:
+            summary: grype vulnerability database older than {{ $.Values.prometheusRule.dbStaleAfter }} seconds
+            description: >-
+              {{ `The grype vulnerability database was built {{ $value | humanizeDuration }} ago;
+              scans keep running, but recent CVEs may be missing.` }}
+        - alert: ArtifactorRegistryErrors
+          expr: artifactor_registry_scan_error_ratio > {{ $.Values.prometheusRule.registryErrorRatio }}
+          for: {{ $.Values.prometheusRule.for }}
+          labels:
+            severity: warning
+          annotations:
+            summary: Registry {{ `{{ $labels.registry }}` }} access errors above {{ $.Values.prometheusRule.registryErrorRatio }}
+            description: >-
+              {{ `Registry {{ $labels.registry }} failed {{ $value | humanizePercentage }} of the
+              image accesses in the last scan: images from it are not being
+              scanned (check the pull secrets and credentials).` }}
+        - alert: ArtifactorDown
+          expr: up{job=~"serviceMonitor/{{ .Release.Namespace }}/{{ include "artifactor.fullname" . }}/.+"} == 0
+          for: {{ $.Values.prometheusRule.for }}
+          labels:
+            severity: warning
+          annotations:
+            summary: artifactor metrics endpoint is down
+            description: >-
+              {{ `The artifactor Prometheus endpoint ({{ $labels.job }}) has been
+              unreachable for more than ` }}{{ $.Values.prometheusRule.for }}{{ `: scans are not being reported.` }}
 {{- end }}

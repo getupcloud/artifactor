@@ -34,7 +34,7 @@ kubectl port-forward -n artifactor svc/artifactor 8080:8080
 | `customerName` / `clusterName` | `""` | shown as `[customer/cluster]` in logs and report title |
 | `scanOnStart` | `true` | runs one scan as soon as the grype DB is ready at startup (the `scanInterval` ticker still applies) |
 | `goMainModulePseudoVersions` | `false` | match Go **main modules** with pseudo-versions (`v0.0.0-…`) against advisories: finds CVEs otherwise silently skipped (listed as *not evaluated* per image), at the cost of false positives (VEX can suppress them) |
-| `scanInterval` | `0` | seconds between automatic rescans (`0` = no periodic rescans) |
+| `scanInterval` | `0` | seconds between automatic rescans (`0` = no periodic rescans); when `> 0`, the `ArtifactorNoRecentScan` meta-alert fires after 2× this interval without a successful scan |
 | `concurrency` | `3` | images scanned in parallel |
 | `dbDir` / `historyDir` | `/data/db` / `/data/history` | paths inside the pod (emptyDir `/data`) |
 | `resources` | requests `100m`/`256Mi`/`4Gi`, limits `2`/`4Gi`/`12Gi` (cpu/memory/ephemeral-storage) | container resources; the ephemeral-storage request accounts for the emptyDirs in scheduling |
@@ -47,12 +47,14 @@ kubectl port-forward -n artifactor svc/artifactor 8080:8080
 | `openshift.enabled` | `false` | OpenShift SCC + RBAC (requires cluster-admin) |
 | `serviceMonitor.enabled` / `.interval` | `false` / `60s` | Prometheus Operator ServiceMonitor |
 | `metrics.cveDetail` | `false` | also export the per-CVE series (`artifactor_image_cve` and `artifactor_image_cve_vex_suppressed`) in `/metrics`; off by default — alerts and dashboards only need the aggregated `artifactor_image_vulnerabilities` counts, which have much lower cardinality |
-| `prometheusRule.enabled` | `false` | PrometheusRule with CVE alerts (one rule per severity) |
+| `prometheusRule.enabled` | `false` | PrometheusRule with CVE alerts (one rule per severity) and self-health meta-alerts (no recent scan, stale DB, registry errors, endpoint down) |
 | `prometheusRule.severities` | `[critical, high]` | severities the alerts cover (one rule each) |
 | `prometheusRule.fixableOnly` | `false` | restrict the alerts to CVEs with a known fix (`fixed="true"`) |
 | `prometheusRule.namespaceSelector` | `""` | regexp matched against the workload namespace: only matching namespaces are included in the alerts (empty = all) |
 | `prometheusRule.excludeNamespaces` | `""` | regexp of namespaces excluded from the alerts (empty = none) |
-| `prometheusRule.for` | `5m` | how long the condition must hold before the alert fires |
+| `prometheusRule.for` | `5m` | how long the condition must hold before the alerts fire |
+| `prometheusRule.dbStaleAfter` | `259200` | `ArtifactorGrypeDBStale` threshold: alert when the grype DB was built more than this many seconds ago (259200 = 3 days) |
+| `prometheusRule.registryErrorRatio` | `0.2` | `ArtifactorRegistryErrors` threshold: alert when a registry's access error ratio (last scan) exceeds this (0..1; 0.2 = 20%) |
 | `nameOverride` / `fullnameOverride` | `""` | override generated resource names |
 
 ## Storage sizing

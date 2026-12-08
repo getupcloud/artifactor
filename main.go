@@ -356,11 +356,15 @@ func runScanCmd(args []string) {
 			// keep the current (still usable) DB; just log the failure
 			dbStatus.Updating = false
 			dbMu.Unlock()
+			store.IncDBUpdateFailures()
 			logx.Warnf("vulnerability DB refresh failed: %v", err)
 			return
 		}
 		dbStatus = status
 		dbMu.Unlock()
+		if status.Built != nil {
+			store.SetGrypeDBBuilt(status.Built)
+		}
 		if sc != nil && provider != nil {
 			sc.SetProvider(provider)
 		}
@@ -426,7 +430,7 @@ func runScanCmd(args []string) {
 	// Prometheus metrics on a dedicated listen address (--metrics-listen,
 	// defaults 0.0.0.0:9090). A bind failure must not take the SPA down:
 	// warn and continue without metrics.
-	var metricsHandler http.Handler = metrics.New(store, *metricsCVEDetail)
+	var metricsHandler http.Handler = metrics.New(store, *metricsCVEDetail, version)
 	if *accessLog {
 		metricsHandler = api.AccessLog(metricsHandler)
 	}
@@ -472,6 +476,9 @@ func runScanCmd(args []string) {
 		dbStatus = status
 		dbMu.Unlock()
 		if dbErr != nil {
+			if status.Error != "" {
+				store.IncDBUpdateFailures()
+			}
 			if *ignoreDB {
 				logx.Warnf("vulnerability database: %v (scans will fail until it is available)", dbErr)
 				if status.Error != "" {
@@ -488,6 +495,7 @@ func runScanCmd(args []string) {
 		built := ""
 		if status.Built != nil {
 			built = ", built " + status.Built.Format(time.RFC3339)
+			store.SetGrypeDBBuilt(status.Built)
 		}
 		logx.Infof("vulnerability database ready (schema %s%s)", status.SchemaVersion, built)
 		if sc != nil {
@@ -546,9 +554,10 @@ func runScanCmd(args []string) {
 			return
 		}
 		go func() {
-			defer store.FinishScan()
 			defer cancel()
-			if err := sc.RunOnce(scanCtx, client); err != nil && err != context.Canceled {
+			err := sc.RunOnce(scanCtx, client)
+			store.FinishScan(scanner.ScanResult(err))
+			if err != nil && err != context.Canceled {
 				logx.Errorf("scan run failed: %v", err)
 				store.SetDBError(err.Error())
 			} else if err == nil {

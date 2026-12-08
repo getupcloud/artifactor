@@ -33,3 +33,51 @@ spec:
               {{ $labels.kind }}/{{ $labels.object }} in namespace
               {{ $labels.namespace }} has {{ $value }} high CVE(s).
               Last scan: {{ with query (printf "artifactor_image_last_scan_timestamp_seconds{image=\"%s\",tag=\"%s\"}" $labels.image $labels.tag) }}{{ with index . 0 }}{{ . | value | humanizeTimestamp }}{{ end }}{{ end }}.
+        - alert: ArtifactorGrypeDBStale
+          expr: (time() - artifactor_grype_db_built_timestamp_seconds) > 259200
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: grype vulnerability database older than 3 days
+            description: >-
+              The grype vulnerability database was built {{ $value | humanizeDuration }} ago;
+              scans keep running, but recent CVEs may be missing.
+        - alert: ArtifactorRegistryErrors
+          expr: artifactor_registry_scan_error_ratio > 0.2
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: Registry {{ $labels.registry }} access errors above 20%
+            description: >-
+              Registry {{ $labels.registry }} failed {{ $value | humanizePercentage }} of the
+              image accesses in the last scan: images from it are not being
+              scanned (check the pull secrets and credentials).
+        - alert: ArtifactorDown
+          expr: up{job=~"serviceMonitor/artifactor/artifactor/.+"} == 0
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: artifactor metrics endpoint is down
+            description: >-
+              The artifactor Prometheus endpoint ({{ $labels.job }}) has been
+              unreachable for more than 5m: scans are not being reported.
+        # ArtifactorNoRecentScan is intentionally commented out here: the
+        # manifests applied by `install` ship with SCAN_INTERVAL=0 (scans
+        # only on demand), so there is no scan interval to alert against.
+        # Set SCAN_INTERVAL in deploy/deployment.yaml and enable this rule
+        # with the matching threshold (2x the interval, in seconds); the
+        # Helm chart renders it automatically when scanInterval > 0.
+        #
+        # - alert: ArtifactorNoRecentScan
+        #   expr: (time() - artifactor_last_successful_scan_timestamp_seconds) > 7200
+        #   for: 5m
+        #   labels:
+        #     severity: warning
+        #   annotations:
+        #     summary: No successful artifactor scan in the last 2 hours
+        #     description: >-
+        #       The last successful scan finished {{ $value | humanizeDuration }} ago:
+        #       the scanner may be broken, not the cluster free of CVEs.

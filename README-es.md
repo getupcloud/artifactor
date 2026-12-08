@@ -132,7 +132,7 @@ chart para la lista completa.
 
 Mientras el servidor de escaneo está en ejecución (localmente o como deployment instalado en el clúster), un endpoint Prometheus `GET /metrics` se sirve en una dirección de escucha separada — flag `--metrics-listen <[ip][:puerto]>` (env `METRICS_LISTEN`), con IP y puerto opcionales (por defecto `0.0.0.0:9090`). El deployment expone el puerto 9090 como `metrics` en el Service.
 
-Métricas (formato text exposition, sin dependencias externas):
+Métricas (formato text exposition, servido por el client Go oficial de Prometheus):
 
 | Métrica | Descripción |
 |---|---|
@@ -140,10 +140,25 @@ Métricas (formato text exposition, sin dependencias externas):
 | `artifactor_image_vulnerabilities{image,tag,namespace,kind,object,severity,fixed}` | recuento de **CVEs distintos por instancia de workload**, agrupados por severidad (`critical`/`high`/`medium`/`low`/`negligible`/`unknown`) y por arreglo conocido (`fixed="true"` cuando al menos un match de la CVE tiene fix). Mismas reglas que `artifactor_image_cve`: deduplicación por CVE id (prevalece la mayor severidad) y CVEs suprimidos por VEX excluidos — cardinalidad baja, suficiente para dashboards y alertas |
 | `artifactor_image_cve{image,tag,cve,severity,namespace,kind,object}` | una serie por CVE **por instancia de workload** (deduplicada cuando la misma CVE afecta a varios paquetes de la imagen; prevalece la mayor severidad): CVE + severidad. **Opcional** — se exporta solo con `--metrics-cve-detail` activado (por defecto `true` en el CLI; el deployment instalado y el Helm chart lo envían en `false`) |
 | `artifactor_image_last_scan_timestamp_seconds{image,tag}` | una serie por imagen **escaneada** (omitida si nunca se escaneó): hora del último escaneo con éxito en segundos Unix (el tiempo es un valor, no un label, así los reescaneos no recrean las demás series) |
+| `go_*` / `process_*` | **collectors estándar de runtime y proceso Go** (GC, memoria, goroutines, CPU/fds/memoria del proceso) — relevantes para un escáner que puede usar hasta 4 GiB de memoria |
+| `artifactor_build_info{version,goversion}` | información de build del binario: versión del release y versión del runtime Go (1 = presente) |
+| `artifactor_scan_runs_total{result}` | escaneos completados por resultado: `success`, `error` o `canceled` |
+| `artifactor_scan_duration_seconds` | histograma de la duración de los escaneos completados (buckets 30s–1h) |
+| `artifactor_scan_in_progress` | 1 mientras un escaneo está en curso, 0 cuando está inactivo |
+| `artifactor_last_successful_scan_timestamp_seconds` | hora del último escaneo completado con éxito, en segundos Unix (sin serie = nunca tuvo éxito) |
+| `artifactor_image_scan_errors_total{registry}` | fallos de acceso por registry, acumulados entre escaneos |
+| `artifactor_registry_scan_error_ratio{registry}` | tasa de error de acceso por registry en el último escaneo (0..1) |
+| `artifactor_grype_db_built_timestamp_seconds` | timestamp de build de la base grype en uso, en segundos Unix |
+| `artifactor_grype_db_update_failures_total` | checks de actualización de la base grype que fallaron |
 
-Para integrarse con el Prometheus Operator, `artifactor install --service-monitor` aplica, además del ServiceMonitor (scrape del puerto `metrics` cada 60s), una PrometheusRule con alertas de CVE:
+Para integrarse con el Prometheus Operator, `artifactor install --service-monitor` aplica, además del ServiceMonitor (scrape del puerto `metrics` cada 60s), una PrometheusRule con alertas de CVE y **meta-alertas de salud propia**:
 
 - **ArtifactorImageCriticalCVEs** y **ArtifactorImageHighCVEs**: se disparan cuando una imagen tiene CVEs `critical` o `high` (persistencia de 5m), enrutadas con la etiqueta `severity` y anotadas con el workload, el namespace, el recuento de CVEs y el último escaneo. Las rules cuentan sobre `artifactor_image_vulnerabilities`. En el Helm chart las alertas son configurables: `prometheusRule.severities` (una rule por severidad, por defecto `[critical, high]`), `prometheusRule.fixableOnly` (solo CVEs con arreglo conocido), `prometheusRule.namespaceSelector`/`prometheusRule.excludeNamespaces` (regexps de namespace) y `prometheusRule.for` (por defecto `5m`).
+- **ArtifactorNoRecentScan** (solo en el chart, renderizado cuando `scanInterval > 0`): sin escaneo exitoso en 2× el intervalo — un escáner roto parecería un clúster sin CVEs.
+- **ArtifactorGrypeDBStale**: la base grype se construyó hace más de `prometheusRule.dbStaleAfter` segundos (por defecto `259200` = 3 días).
+- **ArtifactorRegistryErrors**: la tasa de error de acceso de un registry (último escaneo) supera `prometheusRule.registryErrorRatio` (por defecto `0.2` = 20%).
+- **ArtifactorDown**: el endpoint `/metrics` de artifactor es inalcanzable (`up == 0` en el job del ServiceMonitor).
+- Las meta-alertas se disparan con la etiqueta `severity="warning"` y persisten durante `prometheusRule.for`.
 
 ## VEX (Vulnerability Exploitability eXchange)
 

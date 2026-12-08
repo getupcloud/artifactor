@@ -246,6 +246,14 @@ func TestRenderManifestsServiceMonitor(t *testing.T) {
 		`artifactor_image_vulnerabilities{severity="critical"}`,
 		"alert: ArtifactorImageHighCVEs",
 		`artifactor_image_vulnerabilities{severity="high"}`,
+		// self-health meta-alerts (fixed defaults)
+		"alert: ArtifactorGrypeDBStale",
+		`artifactor_grype_db_built_timestamp_seconds) > 259200`,
+		"alert: ArtifactorRegistryErrors",
+		`artifactor_registry_scan_error_ratio > 0.2`,
+		"alert: ArtifactorDown",
+		// NoRecentScan stays commented out: `install` ships SCAN_INTERVAL=0
+		"# - alert: ArtifactorNoRecentScan",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("prometheusrule manifest missing %q", want)

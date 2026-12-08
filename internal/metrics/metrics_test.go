@@ -137,6 +137,8 @@ artifactor_image_cve{cve="CVE-2026-1111",image="registry.exemplo.com:5000/app/ap
 artifactor_image_cve{cve="CVE-2026-1111",image="registry.exemplo.com:5000/app/api",kind="statefulset",namespace="staging",object="api",severity="critical",tag="v1.2.3"} 1
 artifactor_image_cve{cve="CVE-2026-2222",image="registry.exemplo.com:5000/app/api",kind="deployment",namespace="prod",object="api",severity="high",tag="v1.2.3"} 1
 artifactor_image_cve{cve="CVE-2026-2222",image="registry.exemplo.com:5000/app/api",kind="statefulset",namespace="staging",object="api",severity="high",tag="v1.2.3"} 1
+# HELP artifactor_image_cve_vex_suppressed CVE of a scanned container image suppressed by a VEX document (not_affected or fixed; 1 = present). These do not appear in artifactor_image_cve, so they do not fire alerts.
+# TYPE artifactor_image_cve_vex_suppressed gauge
 # HELP artifactor_image_last_scan_timestamp_seconds Last successful scan time of each scanned container image, in Unix seconds (no series = never scanned).
 # TYPE artifactor_image_last_scan_timestamp_seconds gauge
 artifactor_image_last_scan_timestamp_seconds{image="nginx",tag="latest"} ` + strconv.FormatInt(scannedAt.Unix(), 10) + `
@@ -249,6 +251,91 @@ func TestRenderDeduplicatesCVEs(t *testing.T) {
 					strings.Join(got, "\n"), strings.Join(want, "\n"))
 			}
 		})
+	}
+}
+
+// TestRenderVexSuppressed checks that CVEs suppressed by a VEX document
+// leave artifactor_image_cve (so they do not fire alerts) and appear in
+// the separate artifactor_image_cve_vex_suppressed gauge instead.
+func TestRenderVexSuppressed(t *testing.T) {
+	store := scanner.NewStore()
+	store.SetImages([]string{"registry.exemplo.com:5000/app/api:v1.2.3"})
+	scannedAt := time.Date(2026, 11, 18, 10, 0, 0, 0, time.UTC)
+	store.Put(scanner.Result{
+		Image:     "registry.exemplo.com:5000/app/api:v1.2.3",
+		Status:    scanner.StatusScanned,
+		ScannedAt: &scannedAt,
+		Instances: []k8s.Instance{{Namespace: "prod", Controller: "deployment/api"}},
+		Cves: []scanner.CVE{
+			{ID: "CVE-2026-1111", Severity: "critical"},
+			{ID: "CVE-2026-2222", Severity: "high", VexStatus: "not_affected"},
+			{ID: "CVE-2026-3333", Severity: "low", VexStatus: "fixed"},
+		},
+	})
+
+	rr := httptest.NewRecorder()
+	New(store).ServeHTTP(rr, httptest.NewRequest("GET", "/metrics", nil))
+	body := rr.Body.String()
+
+	for _, line := range strings.Split(body, "\n") {
+		if !strings.HasPrefix(line, "artifactor_image_cve{") {
+			continue
+		}
+		if strings.Contains(line, "CVE-2026-2222") || strings.Contains(line, "CVE-2026-3333") {
+			t.Errorf("VEX-suppressed CVE leaked into artifactor_image_cve: %s", line)
+		}
+	}
+	if !strings.Contains(body, `artifactor_image_cve{cve="CVE-2026-1111"`) {
+		t.Errorf("ordinary CVE missing from artifactor_image_cve:\n%s", body)
+	}
+	for _, want := range []string{
+		`artifactor_image_cve_vex_suppressed{cve="CVE-2026-2222",image="registry.exemplo.com:5000/app/api",tag="v1.2.3",vex_status="not_affected"} 1`,
+		`artifactor_image_cve_vex_suppressed{cve="CVE-2026-3333",image="registry.exemplo.com:5000/app/api",tag="v1.2.3",vex_status="fixed"} 1`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("missing suppressed series %s:\n%s", want, body)
+		}
+	}
+}
+
+// TestRenderVexSuppressedReflectsReprocess checks that the VEX
+// reprocessing path (Store.ReplaceCVEs, as called by Scanner.ReprocessVex)
+// changes the metrics exposition on the next scrape without a rescan.
+func TestRenderVexSuppressedReflectsReprocess(t *testing.T) {
+	store := scanner.NewStore()
+	store.SetImages([]string{"registry.exemplo.com:5000/app/api:v1.2.3"})
+	scannedAt := time.Date(2026, 11, 18, 10, 0, 0, 0, time.UTC)
+	store.Put(scanner.Result{
+		Image:     "registry.exemplo.com:5000/app/api:v1.2.3",
+		Status:    scanner.StatusScanned,
+		ScannedAt: &scannedAt,
+		Instances: []k8s.Instance{{Namespace: "prod", Controller: "deployment/api"}},
+		Cves: []scanner.CVE{
+			{ID: "CVE-2026-1111", Severity: "critical"},
+		},
+	})
+	render := func() string {
+		rr := httptest.NewRecorder()
+		New(store).ServeHTTP(rr, httptest.NewRequest("GET", "/metrics", nil))
+		return rr.Body.String()
+	}
+
+	if before := render(); !strings.Contains(before, `artifactor_image_cve{cve="CVE-2026-1111"`) {
+		t.Fatalf("CVE missing before suppression:\n%s", before)
+	}
+
+	// the same store operation Scanner.ReprocessVex performs after a VEX
+	// document is added via the UI
+	store.ReplaceCVEs("registry.exemplo.com:5000/app/api:v1.2.3", []scanner.CVE{
+		{ID: "CVE-2026-1111", Severity: "critical", VexStatus: "not_affected"},
+	})
+
+	after := render()
+	if strings.Contains(after, `artifactor_image_cve{cve="CVE-2026-1111"`) {
+		t.Errorf("suppressed CVE still in artifactor_image_cve after reprocess:\n%s", after)
+	}
+	if !strings.Contains(after, `artifactor_image_cve_vex_suppressed{cve="CVE-2026-1111",image="registry.exemplo.com:5000/app/api",tag="v1.2.3",vex_status="not_affected"} 1`) {
+		t.Errorf("suppressed CVE missing from the vex_suppressed gauge:\n%s", after)
 	}
 }
 

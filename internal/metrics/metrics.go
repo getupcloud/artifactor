@@ -158,10 +158,13 @@ type label struct {
 // series per scanned image; omitted when never scanned). Series are sorted
 // for a deterministic output.
 func (h *Handler) render() []byte {
-	var statusLines, cveLines, lastScanLines []string
+	var statusLines, cveLines, vexSuppressedLines, lastScanLines []string
 	for _, res := range h.store.Snapshot("") {
 		name, tag := splitImageRef(res.Image)
-		cves := dedupeCVEs(res.Cves)
+		// CVEs suppressed by a VEX document (not_affected/fixed) do not
+		// count for the alerts: they are rendered in the separate
+		// artifactor_image_cve_vex_suppressed gauge instead.
+		suppressed, cves := splitVexSuppressed(res.Cves)
 		// one series per workload instance; images without instances
 		// (--from-sbom) still get a series with empty object labels
 		insts := res.Instances
@@ -190,6 +193,14 @@ func (h *Handler) render() []byte {
 				}))
 			}
 		}
+		for _, c := range suppressed {
+			vexSuppressedLines = append(vexSuppressedLines, formatSample("artifactor_image_cve_vex_suppressed", []label{
+				{"image", name},
+				{"tag", tag},
+				{"cve", c.ID},
+				{"vex_status", c.VexStatus},
+			}))
+		}
 		if res.ScannedAt != nil {
 			lastScanLines = append(lastScanLines, formatSampleValue("artifactor_image_last_scan_timestamp_seconds", []label{
 				{"image", name},
@@ -199,6 +210,7 @@ func (h *Handler) render() []byte {
 	}
 	sort.Strings(statusLines)
 	sort.Strings(cveLines)
+	sort.Strings(vexSuppressedLines)
 	sort.Strings(lastScanLines)
 
 	var buf bytes.Buffer
@@ -214,6 +226,12 @@ func (h *Handler) render() []byte {
 		buf.WriteString(line)
 		buf.WriteByte('\n')
 	}
+	buf.WriteString("# HELP artifactor_image_cve_vex_suppressed CVE of a scanned container image suppressed by a VEX document (not_affected or fixed; 1 = present). These do not appear in artifactor_image_cve, so they do not fire alerts.\n")
+	buf.WriteString("# TYPE artifactor_image_cve_vex_suppressed gauge\n")
+	for _, line := range vexSuppressedLines {
+		buf.WriteString(line)
+		buf.WriteByte('\n')
+	}
 	buf.WriteString("# HELP artifactor_image_last_scan_timestamp_seconds Last successful scan time of each scanned container image, in Unix seconds (no series = never scanned).\n")
 	buf.WriteString("# TYPE artifactor_image_last_scan_timestamp_seconds gauge\n")
 	for _, line := range lastScanLines {
@@ -221,6 +239,24 @@ func (h *Handler) render() []byte {
 		buf.WriteByte('\n')
 	}
 	return buf.Bytes()
+}
+
+// splitVexSuppressed partitions the CVE matches of an image into
+// VEX-suppressed (VexStatus set: not_affected/fixed) and ordinary CVEs.
+// Each partition is deduplicated per CVE ID separately: a CVE whose
+// matches are all suppressed leaves artifactor_image_cve entirely, while
+// one with both suppressed and unsuppressed matches keeps the
+// unsuppressed entry (so it still fires alerts).
+func splitVexSuppressed(cves []scanner.CVE) (suppressed, ordinary []scanner.CVE) {
+	var s, o []scanner.CVE
+	for _, c := range cves {
+		if c.VexStatus != "" {
+			s = append(s, c)
+		} else {
+			o = append(o, c)
+		}
+	}
+	return dedupeCVEs(s), dedupeCVEs(o)
 }
 
 // dedupeCVEs collapses the CVE matches of one image into one entry per CVE

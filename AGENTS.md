@@ -70,9 +70,14 @@
   rescan e re-disparava os alertas): vive no gauge
   `artifactor_image_last_scan_timestamp_seconds{image,tag}` (Unix
   seconds, uma série por imagem escaneada; omitido quando nunca
-  escaneada). As CVEs são deduplicadas por imagem (uma série por CVE,
-  não por pacote; quando os matches discordam, vale a maior criticidade),
-  senão o Prometheus rejeitaria séries duplicadas.
+  escaneada). CVEs suprimidas por VEX (`VexStatus` não-vazio) **não**
+  entram em `artifactor_image_cve` (não disparam os alertas); aparecem
+  no gauge `artifactor_image_cve_vex_suppressed{image,tag,cve,vex_status}`
+  (as partições são deduplicadas separadamente — CVE com matches
+  suprimidos e não suprimidos conta nos dois). As CVEs são deduplicadas
+  por imagem (uma série por CVE, não por pacote; quando os matches
+  discordam, vale a maior criticidade), senão o Prometheus rejeitaria
+  séries duplicadas.
 - `internal/registryauth/` — parsing de docker config, extração de authority.
 - `internal/ecr/` — cadeia de credenciais AWS (IRSA) para ECR.
 - `internal/gcp/` — token do metadata server do GKE (Workload Identity) para
@@ -395,4 +400,5 @@
   (`rbac.scope`/`rbac.namespaces`: Role/RoleBinding por namespace em
   vez do get cluster-wide de secrets), métricas sem o label `last_scan`
   (gauge `artifactor_image_last_scan_timestamp_seconds` + rules com
-  `humanizeTimestamp` no description).)
+  `humanizeTimestamp` no description), CVEs suprimidas por VEX fora de
+  `artifactor_image_cve` (gauge `artifactor_image_cve_vex_suppressed`).)

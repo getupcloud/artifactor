@@ -544,7 +544,6 @@ tr.expand-row:hover td { background: var(--bg); }
         </select>
       </label>
       <button class="secondary" id="clear-btn">Clear filters</button>
-      <span class="hint" id="cve-count"></span>
     </div>
     <div class="pager" id="pager">
       <button class="secondary" id="pager-prev">‹ Prev</button>
@@ -1076,7 +1075,6 @@ async function loadCVEs() {
   $("empty-msg").textContent = state.cveTotal === 0
     ? (scanning ? "Loading scan" : "No CVEs match the current filters.")
     : "";
-  $("cve-count").textContent = state.cveTotal + " CVE(s)";
   $("th-image").style.display = state.selected ? "none" : "";
   renderPager();
   renderSortHeaders();
@@ -1120,7 +1118,13 @@ async function loadCVEs() {
 // renderPager refreshes the pagination bar from the current totals.
 function renderPager() {
   const lastPage = Math.max(1, Math.ceil(state.cveTotal / state.cvePageSize));
-  $("pager-info").textContent = "Page " + state.cvePage + " of " + lastPage;
+  let info = "Page " + state.cvePage + " of " + lastPage;
+  if (state.cveTotal > 0) {
+    const first = (state.cvePage - 1) * state.cvePageSize + 1;
+    const last = Math.min(state.cvePage * state.cvePageSize, state.cveTotal);
+    info += " (" + first + "–" + last + " of " + state.cveTotal + ")";
+  }
+  $("pager-info").textContent = info;
   $("pager-prev").disabled = state.cvePage <= 1;
   $("pager-next").disabled = state.cvePage >= lastPage;
   $("pager").classList.toggle("show", state.cveTotal > state.cvePageSize);

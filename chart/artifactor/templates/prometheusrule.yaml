@@ -11,7 +11,7 @@ spec:
     - name: artifactor.cves
       rules:
         - alert: ArtifactorImageCriticalCVEs
-          expr: sum by (image, tag, namespace, kind, object, last_scan) (artifactor_image_cve{severity="critical"}) > 0
+          expr: sum by (image, tag, namespace, kind, object) (artifactor_image_cve{severity="critical"}) > 0
           for: 5m
           labels:
             severity: critical
@@ -21,9 +21,9 @@ spec:
               {{ `Image {{ $labels.image }}:{{ $labels.tag }} running as
               {{ $labels.kind }}/{{ $labels.object }} in namespace
               {{ $labels.namespace }} has {{ $value }} critical CVE(s).
-              Last scan: {{ $labels.last_scan }}.` }}
+              Last scan: {{ with query (printf "artifactor_image_last_scan_timestamp_seconds{image=\"%s\",tag=\"%s\"}" $labels.image $labels.tag) }}{{ with index . 0 }}{{ . | value | humanizeTimestamp }}{{ end }}{{ end }}.` }}
         - alert: ArtifactorImageHighCVEs
-          expr: sum by (image, tag, namespace, kind, object, last_scan) (artifactor_image_cve{severity="high"}) > 0
+          expr: sum by (image, tag, namespace, kind, object) (artifactor_image_cve{severity="high"}) > 0
           for: 5m
           labels:
             severity: high
@@ -33,5 +33,5 @@ spec:
               {{ `Image {{ $labels.image }}:{{ $labels.tag }} running as
               {{ $labels.kind }}/{{ $labels.object }} in namespace
               {{ $labels.namespace }} has {{ $value }} high CVE(s).
-              Last scan: {{ $labels.last_scan }}.` }}
+              Last scan: {{ with query (printf "artifactor_image_last_scan_timestamp_seconds{image=\"%s\",tag=\"%s\"}" $labels.image $labels.tag) }}{{ with index . 0 }}{{ . | value | humanizeTimestamp }}{{ end }}{{ end }}.` }}
 {{- end }}

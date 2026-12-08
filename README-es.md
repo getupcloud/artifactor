@@ -136,8 +136,9 @@ Métricas (formato text exposition, sin dependencias externas):
 
 | Métrica | Descripción |
 |---|---|
-| `artifactor_image_status{image,tag,status,namespace,kind,object,last_scan}` | una serie por imagen **por instancia de workload**: estado `queued`/`scanning`/`scanned`/`error`, la imagen sin tag/digest, el workload (namespace, tipo y nombre del objeto) y el último escaneo con éxito (RFC3339 UTC) |
-| `artifactor_image_cve{image,tag,cve,severity,namespace,kind,object,last_scan}` | una serie por CVE **por instancia de workload** (deduplicada cuando la misma CVE afecta a varios paquetes de la imagen; prevalece la mayor severidad): CVE + severidad (`critical`/`high`/`medium`/`low`/`negligible`/`unknown`) |
+| `artifactor_image_status{image,tag,status,namespace,kind,object}` | una serie por imagen **por instancia de workload**: estado `queued`/`scanning`/`scanned`/`error`, la imagen sin tag/digest, el workload (namespace, tipo y nombre del objeto) |
+| `artifactor_image_cve{image,tag,cve,severity,namespace,kind,object}` | una serie por CVE **por instancia de workload** (deduplicada cuando la misma CVE afecta a varios paquetes de la imagen; prevalece la mayor severidad): CVE + severidad (`critical`/`high`/`medium`/`low`/`negligible`/`unknown`) |
+| `artifactor_image_last_scan_timestamp_seconds{image,tag}` | una serie por imagen **escaneada** (omitida si nunca se escaneó): hora del último escaneo con éxito en segundos Unix (el tiempo es un valor, no un label, así los reescaneos no recrean las demás series) |
 
 Para integrarse con el Prometheus Operator, `artifactor install --service-monitor` aplica, además del ServiceMonitor (scrape del puerto `metrics` cada 60s), una PrometheusRule con alertas de CVE:
 

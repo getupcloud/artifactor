@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -124,21 +125,28 @@ func TestRender(t *testing.T) {
 		t.Errorf("Content-Type = %q, want %q", got, want)
 	}
 
-	want := `# HELP artifactor_image_status Scan status of each container image known to artifactor, per workload instance (1 = the image is in this state; namespace/kind/object identify the workload running it, empty when there is none; the last_scan label is the image's last successful scan time in RFC3339 UTC, empty when never scanned).
+	want := `# HELP artifactor_image_status Scan status of each container image known to artifactor, per workload instance (1 = the image is in this state; namespace/kind/object identify the workload running it, empty when there is none).
 # TYPE artifactor_image_status gauge
-artifactor_image_status{image="img",kind="",last_scan="",namespace="",object="",status="queued",tag=""} 1
-artifactor_image_status{image="nginx",kind="",last_scan="2026-11-18T10:00:00Z",namespace="",object="",status="scanned",tag="latest"} 1
-artifactor_image_status{image="registry.exemplo.com:5000/app/api",kind="deployment",last_scan="2026-11-18T10:00:00Z",namespace="prod",object="api",status="scanned",tag="v1.2.3"} 1
-artifactor_image_status{image="registry.exemplo.com:5000/app/api",kind="statefulset",last_scan="2026-11-18T10:00:00Z",namespace="staging",object="api",status="scanned",tag="v1.2.3"} 1
+artifactor_image_status{image="img",kind="",namespace="",object="",status="queued",tag=""} 1
+artifactor_image_status{image="nginx",kind="",namespace="",object="",status="scanned",tag="latest"} 1
+artifactor_image_status{image="registry.exemplo.com:5000/app/api",kind="deployment",namespace="prod",object="api",status="scanned",tag="v1.2.3"} 1
+artifactor_image_status{image="registry.exemplo.com:5000/app/api",kind="statefulset",namespace="staging",object="api",status="scanned",tag="v1.2.3"} 1
 # HELP artifactor_image_cve CVE found in a scanned container image, per workload instance running it (1 = present).
 # TYPE artifactor_image_cve gauge
-artifactor_image_cve{cve="CVE-2026-1111",image="registry.exemplo.com:5000/app/api",kind="deployment",last_scan="2026-11-18T10:00:00Z",namespace="prod",object="api",severity="critical",tag="v1.2.3"} 1
-artifactor_image_cve{cve="CVE-2026-1111",image="registry.exemplo.com:5000/app/api",kind="statefulset",last_scan="2026-11-18T10:00:00Z",namespace="staging",object="api",severity="critical",tag="v1.2.3"} 1
-artifactor_image_cve{cve="CVE-2026-2222",image="registry.exemplo.com:5000/app/api",kind="deployment",last_scan="2026-11-18T10:00:00Z",namespace="prod",object="api",severity="high",tag="v1.2.3"} 1
-artifactor_image_cve{cve="CVE-2026-2222",image="registry.exemplo.com:5000/app/api",kind="statefulset",last_scan="2026-11-18T10:00:00Z",namespace="staging",object="api",severity="high",tag="v1.2.3"} 1
+artifactor_image_cve{cve="CVE-2026-1111",image="registry.exemplo.com:5000/app/api",kind="deployment",namespace="prod",object="api",severity="critical",tag="v1.2.3"} 1
+artifactor_image_cve{cve="CVE-2026-1111",image="registry.exemplo.com:5000/app/api",kind="statefulset",namespace="staging",object="api",severity="critical",tag="v1.2.3"} 1
+artifactor_image_cve{cve="CVE-2026-2222",image="registry.exemplo.com:5000/app/api",kind="deployment",namespace="prod",object="api",severity="high",tag="v1.2.3"} 1
+artifactor_image_cve{cve="CVE-2026-2222",image="registry.exemplo.com:5000/app/api",kind="statefulset",namespace="staging",object="api",severity="high",tag="v1.2.3"} 1
+# HELP artifactor_image_last_scan_timestamp_seconds Last successful scan time of each scanned container image, in Unix seconds (no series = never scanned).
+# TYPE artifactor_image_last_scan_timestamp_seconds gauge
+artifactor_image_last_scan_timestamp_seconds{image="nginx",tag="latest"} ` + strconv.FormatInt(scannedAt.Unix(), 10) + `
+artifactor_image_last_scan_timestamp_seconds{image="registry.exemplo.com:5000/app/api",tag="v1.2.3"} ` + strconv.FormatInt(scannedAt.Unix(), 10) + `
 `
 	if got := rr.Body.String(); got != want {
 		t.Errorf("metrics output mismatch:\n--- got ---\n%s\n--- want ---\n%s", got, want)
+	}
+	if strings.Contains(rr.Body.String(), "last_scan=") {
+		t.Errorf("exposition must not carry a last_scan label, got:\n%s", rr.Body.String())
 	}
 }
 
@@ -149,7 +157,7 @@ func TestRenderDeduplicatesCVEs(t *testing.T) {
 		{Namespace: "staging", Controller: "deployment/api"},
 	}
 	line := func(namespace, id, severity string) string {
-		return fmt.Sprintf(`artifactor_image_cve{cve=%q,image="registry.exemplo.com:5000/app/api",kind="deployment",last_scan="2026-11-18T10:00:00Z",namespace=%q,object="api",severity=%q,tag="v1.2.3"} 1`, id, namespace, severity)
+		return fmt.Sprintf(`artifactor_image_cve{cve=%q,image="registry.exemplo.com:5000/app/api",kind="deployment",namespace=%q,object="api",severity=%q,tag="v1.2.3"} 1`, id, namespace, severity)
 	}
 	tests := []struct {
 		name string
@@ -241,6 +249,47 @@ func TestRenderDeduplicatesCVEs(t *testing.T) {
 					strings.Join(got, "\n"), strings.Join(want, "\n"))
 			}
 		})
+	}
+}
+
+// TestRenderStableAcrossRescans checks that two consecutive scans with
+// unchanged results render identical series names and labels: only the
+// value of artifactor_image_last_scan_timestamp_seconds may change (the
+// removed last_scan label used to recreate every series on each rescan).
+func TestRenderStableAcrossRescans(t *testing.T) {
+	store := scanner.NewStore()
+	store.SetImages([]string{"registry.exemplo.com:5000/app/api:v1.2.3"})
+	scannedAt := time.Date(2026, 11, 18, 10, 0, 0, 0, time.UTC)
+	scannedAt2 := scannedAt.Add(time.Hour)
+	put := func(at time.Time) {
+		store.Put(scanner.Result{
+			Image:     "registry.exemplo.com:5000/app/api:v1.2.3",
+			Status:    scanner.StatusScanned,
+			ScannedAt: &at,
+			Instances: []k8s.Instance{{Namespace: "prod", Controller: "deployment/api"}},
+			Cves: []scanner.CVE{
+				{ID: "CVE-2026-1111", Severity: "critical"},
+			},
+		})
+	}
+	render := func() string {
+		rr := httptest.NewRecorder()
+		New(store).ServeHTTP(rr, httptest.NewRequest("GET", "/metrics", nil))
+		return rr.Body.String()
+	}
+
+	put(scannedAt)
+	first := render()
+	put(scannedAt2)
+	second := render()
+
+	wantChanged := "artifactor_image_last_scan_timestamp_seconds{image=\"registry.exemplo.com:5000/app/api\",tag=\"v1.2.3\"} " +
+		strconv.FormatInt(scannedAt2.Unix(), 10)
+	first = strings.Replace(first,
+		"artifactor_image_last_scan_timestamp_seconds{image=\"registry.exemplo.com:5000/app/api\",tag=\"v1.2.3\"} "+
+			strconv.FormatInt(scannedAt.Unix(), 10), wantChanged, 1)
+	if first != second {
+		t.Errorf("series changed between scans with unchanged results:\n--- first ---\n%s\n--- second ---\n%s", first, second)
 	}
 }
 

@@ -65,10 +65,14 @@
   `artifactor_image_cve`, uma série por **instância de workload** (labels
   image/tag/status ou cve/severity + namespace/kind/object do workload —
   `kind/nome` vem do `Controller` da descoberta; imagens sem workload
-  ficam com os três vazios — e last_scan), renderizadas do Store a cada
-  scrape. As CVEs são deduplicadas por imagem (uma série por CVE, não por
-  pacote; quando os matches discordam, vale a maior criticidade), senão o
-  Prometheus rejeitaria séries duplicadas.
+  ficam com os três vazios), renderizadas do Store a cada scrape. O
+  horário do scan **não** é label (recriava todas as séries a cada
+  rescan e re-disparava os alertas): vive no gauge
+  `artifactor_image_last_scan_timestamp_seconds{image,tag}` (Unix
+  seconds, uma série por imagem escaneada; omitido quando nunca
+  escaneada). As CVEs são deduplicadas por imagem (uma série por CVE,
+  não por pacote; quando os matches discordam, vale a maior criticidade),
+  senão o Prometheus rejeitaria séries duplicadas.
 - `internal/registryauth/` — parsing de docker config, extração de authority.
 - `internal/ecr/` — cadeia de credenciais AWS (IRSA) para ECR.
 - `internal/gcp/` — token do metadata server do GKE (Workload Identity) para
@@ -389,4 +393,6 @@
   pseudo-versão (`unevaluatedPackages` por imagem no SPA/API) +
   `--go-main-module-pseudo-versions`, modo RBAC namespaced no chart
   (`rbac.scope`/`rbac.namespaces`: Role/RoleBinding por namespace em
-  vez do get cluster-wide de secrets).)
+  vez do get cluster-wide de secrets), métricas sem o label `last_scan`
+  (gauge `artifactor_image_last_scan_timestamp_seconds` + rules com
+  `humanizeTimestamp` no description).)

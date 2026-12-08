@@ -13,7 +13,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/getupcloud/artifactor/internal/k8s"
 	"github.com/getupcloud/artifactor/internal/scanner"
@@ -152,19 +151,17 @@ type label struct {
 // one artifactor_image_cve series per deduplicated CVE of scanned images per
 // workload instance, all carrying image (repository URL without tag), tag,
 // namespace, kind and object (the workload running the image; empty when
-// the image is not attached to a cluster object, e.g. --from-sbom) and
-// last_scan (the image's last successful scan time, RFC3339 UTC, empty
-// when never scanned) as labels. Series are sorted for a deterministic
-// output.
+// the image is not attached to a cluster object, e.g. --from-sbom) as
+// labels. The scan time is NOT a label (it changed on every rescan and
+// recreated every series, re-firing alerts): it lives in the separate
+// artifactor_image_last_scan_timestamp_seconds gauge (Unix seconds, one
+// series per scanned image; omitted when never scanned). Series are sorted
+// for a deterministic output.
 func (h *Handler) render() []byte {
-	var statusLines, cveLines []string
+	var statusLines, cveLines, lastScanLines []string
 	for _, res := range h.store.Snapshot("") {
 		name, tag := splitImageRef(res.Image)
 		cves := dedupeCVEs(res.Cves)
-		lastScan := ""
-		if res.ScannedAt != nil {
-			lastScan = res.ScannedAt.UTC().Format(time.RFC3339)
-		}
 		// one series per workload instance; images without instances
 		// (--from-sbom) still get a series with empty object labels
 		insts := res.Instances
@@ -180,7 +177,6 @@ func (h *Handler) render() []byte {
 				{"namespace", inst.Namespace},
 				{"kind", kind},
 				{"object", object},
-				{"last_scan", lastScan},
 			}))
 			for _, c := range cves {
 				cveLines = append(cveLines, formatSample("artifactor_image_cve", []label{
@@ -191,16 +187,22 @@ func (h *Handler) render() []byte {
 					{"namespace", inst.Namespace},
 					{"kind", kind},
 					{"object", object},
-					{"last_scan", lastScan},
 				}))
 			}
+		}
+		if res.ScannedAt != nil {
+			lastScanLines = append(lastScanLines, formatSampleValue("artifactor_image_last_scan_timestamp_seconds", []label{
+				{"image", name},
+				{"tag", tag},
+			}, strconv.FormatInt(res.ScannedAt.Unix(), 10)))
 		}
 	}
 	sort.Strings(statusLines)
 	sort.Strings(cveLines)
+	sort.Strings(lastScanLines)
 
 	var buf bytes.Buffer
-	buf.WriteString("# HELP artifactor_image_status Scan status of each container image known to artifactor, per workload instance (1 = the image is in this state; namespace/kind/object identify the workload running it, empty when there is none; the last_scan label is the image's last successful scan time in RFC3339 UTC, empty when never scanned).\n")
+	buf.WriteString("# HELP artifactor_image_status Scan status of each container image known to artifactor, per workload instance (1 = the image is in this state; namespace/kind/object identify the workload running it, empty when there is none).\n")
 	buf.WriteString("# TYPE artifactor_image_status gauge\n")
 	for _, line := range statusLines {
 		buf.WriteString(line)
@@ -209,6 +211,12 @@ func (h *Handler) render() []byte {
 	buf.WriteString("# HELP artifactor_image_cve CVE found in a scanned container image, per workload instance running it (1 = present).\n")
 	buf.WriteString("# TYPE artifactor_image_cve gauge\n")
 	for _, line := range cveLines {
+		buf.WriteString(line)
+		buf.WriteByte('\n')
+	}
+	buf.WriteString("# HELP artifactor_image_last_scan_timestamp_seconds Last successful scan time of each scanned container image, in Unix seconds (no series = never scanned).\n")
+	buf.WriteString("# TYPE artifactor_image_last_scan_timestamp_seconds gauge\n")
+	for _, line := range lastScanLines {
 		buf.WriteString(line)
 		buf.WriteByte('\n')
 	}
@@ -271,6 +279,12 @@ func splitController(controller string) (kind, object string) {
 // formatSample renders one exposition line "name{label="value",...} 1" with
 // the labels sorted by name for a deterministic output.
 func formatSample(name string, labels []label) string {
+	return formatSampleValue(name, labels, "1")
+}
+
+// formatSampleValue renders one exposition line "name{label="value",...} v"
+// with the labels sorted by name for a deterministic output.
+func formatSampleValue(name string, labels []label, value string) string {
 	sort.Slice(labels, func(i, j int) bool { return labels[i].name < labels[j].name })
 	var b strings.Builder
 	b.WriteString(name)
@@ -284,7 +298,8 @@ func formatSample(name string, labels []label) string {
 		b.WriteString(escapeLabel(l.value))
 		b.WriteByte('"')
 	}
-	b.WriteString("} 1")
+	b.WriteString("} ")
+	b.WriteString(value)
 	return b.String()
 }
 

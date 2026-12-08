@@ -136,8 +136,9 @@ Metrics (text exposition format, no external dependencies):
 
 | Metric | Description |
 |---|---|
-| `artifactor_image_status{image,tag,status,namespace,kind,object,last_scan}` | one series per image **per workload instance**: `queued`/`scanning`/`scanned`/`error` status, the image without tag/digest, the workload (namespace, object kind and name) and the last successful scan (RFC3339 UTC) |
-| `artifactor_image_cve{image,tag,cve,severity,namespace,kind,object,last_scan}` | one series per CVE **per workload instance** (deduplicated when the same CVE matches several packages of the image; the highest severity wins): CVE + severity (`critical`/`high`/`medium`/`low`/`negligible`/`unknown`) |
+| `artifactor_image_status{image,tag,status,namespace,kind,object}` | one series per image **per workload instance**: `queued`/`scanning`/`scanned`/`error` status, the image without tag/digest, the workload (namespace, object kind and name) |
+| `artifactor_image_cve{image,tag,cve,severity,namespace,kind,object}` | one series per CVE **per workload instance** (deduplicated when the same CVE matches several packages of the image; the highest severity wins): CVE + severity (`critical`/`high`/`medium`/`low`/`negligible`/`unknown`) |
+| `artifactor_image_last_scan_timestamp_seconds{image,tag}` | one series per **scanned** image (omitted when never scanned): last successful scan time in Unix seconds (the scan time is a value, not a label, so rescans do not recreate the other series) |
 
 To integrate with the Prometheus Operator, `artifactor install --service-monitor` applies, besides the ServiceMonitor (scraping the `metrics` port every 60s), a PrometheusRule with CVE alerts:
 

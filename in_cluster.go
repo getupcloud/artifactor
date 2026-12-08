@@ -426,7 +426,10 @@ func buildScanPod(image string, o inClusterOpts, withCA bool) *corev1.Pod {
 		Resources: podResources(o.Resources),
 	}
 	volumes := []corev1.Volume{
-		{Name: "data", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
+		{Name: "data", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{
+			// grype DB ~3.5Gi + report (same limit as the deployment)
+			SizeLimit: resource.NewQuantity(8<<30, resource.BinarySI),
+		}}},
 		{Name: "tmp", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{
 			SizeLimit: resource.NewQuantity(4<<30, resource.BinarySI),
 		}}},
@@ -475,12 +478,14 @@ func buildScanPod(image string, o inClusterOpts, withCA bool) *corev1.Pod {
 func podResources(overrides corev1.ResourceRequirements) corev1.ResourceRequirements {
 	resources := corev1.ResourceRequirements{
 		Requests: corev1.ResourceList{
-			corev1.ResourceCPU:    resource.MustParse("100m"),
-			corev1.ResourceMemory: resource.MustParse("256Mi"),
+			corev1.ResourceCPU:              resource.MustParse("100m"),
+			corev1.ResourceMemory:           resource.MustParse("256Mi"),
+			corev1.ResourceEphemeralStorage: resource.MustParse("4Gi"),
 		},
 		Limits: corev1.ResourceList{
-			corev1.ResourceCPU:    resource.MustParse("2"),
-			corev1.ResourceMemory: resource.MustParse("4Gi"),
+			corev1.ResourceCPU:              resource.MustParse("2"),
+			corev1.ResourceMemory:           resource.MustParse("4Gi"),
+			corev1.ResourceEphemeralStorage: resource.MustParse("12Gi"),
 		},
 	}
 	for name, quantity := range overrides.Requests {

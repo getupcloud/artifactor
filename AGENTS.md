@@ -85,9 +85,11 @@
   `_helpers.tpl`, nomes via `fullnameOverride`/`nameOverride`; `appVersion`
   acompanha o `VERSION` do Makefile). Pod roda com root filesystem
   read-only + `runAsGroup` 65532; o espaço gravável são os emptyDirs
-  `/data` (DB + histórico) e `/tmp` (`TMPDIR=/tmp`, `sizeLimit` default
-  4Gi — `persistence.tmp.sizeLimit`; as camadas de imagem e temp files do
-  syft/grype e dos uploads VEX vão para `/tmp`).
+  `/data` (DB + histórico, `sizeLimit` 8Gi — `persistence.data.sizeLimit`)
+  e `/tmp` (`TMPDIR=/tmp`, `sizeLimit` 4Gi — `persistence.tmp.sizeLimit`;
+  as camadas de imagem e temp files do syft/grype e dos uploads VEX vão
+  para `/tmp`); o container declara `ephemeral-storage` request 4Gi /
+  limit 12Gi para o scheduler contabilizar os emptyDirs.
 - `.goreleaser.yaml`, `Makefile`, `Dockerfile` (imagem de produção),
   `Dockerfile.session` (container de sessão: `make build-session`),
   `SESSION.md` (bootstrap de sessão — aponta para este arquivo),
@@ -257,8 +259,8 @@
   ClusterRole/ClusterRoleBinding quando faltam) com as mesmas flags:
   `--export`→`/data/report`, `--db-dir`→`/data/db` reescritos (o root fs do
   container é read-only para uid/gid 65532 — o espaço gravável são os
-  emptyDirs `/data` e `/tmp`, com fsGroup 65532; mesma hardening do
-  deployment).
+  emptyDirs `/data` (sizeLimit 8Gi) e `/tmp` (sizeLimit 4Gi), com fsGroup
+  65532; mesma hardening e `ephemeral-storage` 4Gi/12Gi do deployment).
 - `--db-ca-cert` é copiado para o pod via ConfigMap `artifactor-db-ca`
   (montado em `/etc/artifactor/ca`).
 - O pod empacota o diretório do relatório em `.tar.gz` (atômico: `.part` +
@@ -367,4 +369,6 @@
   e botão 🗘 no chip do DB para atualizar na hora, Helm chart em
   `chart/artifactor/`, root filesystem read-only + `runAsGroup` 65532 com
   emptyDir `/tmp` (`TMPDIR=/tmp`, sizeLimit 4Gi) no chart, no deployment
-  do `install`, no pod in-cluster e no SCC.)
+  do `install`, no pod in-cluster e no SCC, sizeLimit 8Gi no `/data` +
+  `ephemeral-storage` request/limit 4Gi/12Gi (contabilização dos
+  emptyDirs no scheduler).)

@@ -98,7 +98,8 @@ spec:
             {{- end }}
       volumes:
         - name: data
-          emptyDir: {}
+          emptyDir:
+            sizeLimit: {{ .Values.persistence.data.sizeLimit }}
         - name: tmp
           emptyDir:
             sizeLimit: {{ .Values.persistence.tmp.sizeLimit }}

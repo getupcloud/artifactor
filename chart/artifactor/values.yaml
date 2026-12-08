@@ -47,9 +47,15 @@ resources:
   requests:
     cpu: 100m
     memory: 256Mi
+    # the emptyDirs (/data grype DB + history, /tmp image layers) are
+    # ephemeral storage of the node: request enough for the DB so the
+    # scheduler accounts for it
+    ephemeral-storage: 4Gi
   limits:
     cpu: "2"
     memory: 4Gi
+    # DB + peak of parallel scans (concurrency x largest image)
+    ephemeral-storage: 12Gi
 
 # -- Pod-level security context (uid/gid 65532 is the image user and the
 # uid/gid the OpenShift SCC requires).
@@ -73,7 +79,11 @@ containerSecurityContext:
 # -- Size limits of the writable emptyDirs (the grype DB + history live in
 # /data; image layers and temp files of syft/grype and VEX uploads go to /tmp).
 persistence:
+  data:
+    # -- Size limit of the /data emptyDir (grype DB ~3.5Gi + scan history).
+    sizeLimit: 8Gi
   tmp:
+    # -- Size limit of the /tmp emptyDir (image layers and temp files).
     sizeLimit: 4Gi
 
 probes:

@@ -78,9 +78,15 @@ spec:
             requests:
               cpu: 100m
               memory: 256Mi
+              # the emptyDirs (/data grype DB + history, /tmp image layers)
+              # are ephemeral storage of the node: request enough for the DB
+              # so the scheduler accounts for it
+              ephemeral-storage: 4Gi
             limits:
               cpu: "2"
               memory: 4Gi
+              # DB + peak of parallel scans (concurrency x largest image)
+              ephemeral-storage: 12Gi
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
@@ -108,8 +114,9 @@ spec:
 # DB_CA_MOUNT_PLACEHOLDER
       volumes:
         - name: data
-          emptyDir: {}
+          emptyDir:
+            sizeLimit: 8Gi # grype DB ~3.5Gi + scan history
         - name: tmp
           emptyDir:
-            sizeLimit: 4Gi
+            sizeLimit: 4Gi # image layers and temp files
 # DB_CA_VOLUME_PLACEHOLDER

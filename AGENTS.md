@@ -83,7 +83,11 @@
   PrometheusRule, SCC do OpenShift, ConfigMap do CA do banco e
   imagePullSecret opcionais; valores em `values.yaml`, helpers
   `_helpers.tpl`, nomes via `fullnameOverride`/`nameOverride`; `appVersion`
-  acompanha o `VERSION` do Makefile).
+  acompanha o `VERSION` do Makefile). Pod roda com root filesystem
+  read-only + `runAsGroup` 65532; o espaço gravável são os emptyDirs
+  `/data` (DB + histórico) e `/tmp` (`TMPDIR=/tmp`, `sizeLimit` default
+  4Gi — `persistence.tmp.sizeLimit`; as camadas de imagem e temp files do
+  syft/grype e dos uploads VEX vão para `/tmp`).
 - `.goreleaser.yaml`, `Makefile`, `Dockerfile` (imagem de produção),
   `Dockerfile.session` (container de sessão: `make build-session`),
   `SESSION.md` (bootstrap de sessão — aponta para este arquivo),
@@ -252,8 +256,9 @@
 - Cria um pod one-shot `artifactor-scan` no ns `artifactor` (+ namespace/SA/
   ClusterRole/ClusterRoleBinding quando faltam) com as mesmas flags:
   `--export`→`/data/report`, `--db-dir`→`/data/db` reescritos (o root fs do
-  container NÃO é gravável para uid 65532 — só o emptyDir `/data` com fsGroup
-  65532).
+  container é read-only para uid/gid 65532 — o espaço gravável são os
+  emptyDirs `/data` e `/tmp`, com fsGroup 65532; mesma hardening do
+  deployment).
 - `--db-ca-cert` é copiado para o pod via ConfigMap `artifactor-db-ca`
   (montado em `/etc/artifactor/ca`).
 - O pod empacota o diretório do relatório em `.tar.gz` (atômico: `.part` +
@@ -298,9 +303,9 @@
 
 ## 9. Imagens Docker (conhecimento)
 
-- Produção (`./Dockerfile`): alpine:3.24 + ca-certificates + tzdata; uid
-  fixo 65532 (exigido pelo deployment K8s e pelo SCC do OpenShift);
-  `WORKDIR /data`; `DB_DIR=/data/db`, `PORT=8080`;
+- Produção (`./Dockerfile`): alpine:3.24 + ca-certificates + tzdata; uid/gid
+  fixos 65532 (exigidos pelo deployment K8s — `runAsUser`/`runAsGroup` — e
+  pelo SCC do OpenShift); `WORKDIR /data`; `DB_DIR=/data/db`, `PORT=8080`;
   `ENTRYPOINT ["/usr/local/bin/artifactor", "scan"]`. Binário estagiado pelo
   GoReleaser (`$TARGETPLATFORM/artifactor`), multi-arch linux/amd64+arm64,
   publicado em ghcr.io/getupcloud/artifactor.
@@ -360,4 +365,6 @@
   exportado), toggle para esconder a sidebar de imagens e expandir a área
   de CVEs, TTL de 2h nos updates automáticos do banco (`last_update_check`)
   e botão 🗘 no chip do DB para atualizar na hora, Helm chart em
-  `chart/artifactor/`.)
+  `chart/artifactor/`, root filesystem read-only + `runAsGroup` 65532 com
+  emptyDir `/tmp` (`TMPDIR=/tmp`, sizeLimit 4Gi) no chart, no deployment
+  do `install`, no pod in-cluster e no SCC.)

@@ -19,6 +19,7 @@ spec:
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532
+        runAsGroup: 65532
         # makes emptyDir volumes group-writable for uid 65532 (also
         # required to satisfy the OpenShift artifactor SCC)
         fsGroup: 65532
@@ -36,6 +37,8 @@ spec:
             - name: metrics
               containerPort: 9090
           env:
+            - name: TMPDIR
+              value: /tmp # writable emptyDir (image layers + temp files)
             - name: DB_DIR
               value: /data/db
             # save every successful scan under /data/history (survives
@@ -82,6 +85,9 @@ spec:
             allowPrivilegeEscalation: false
             capabilities:
               drop: ["ALL"]
+            # the container root filesystem is read-only; writable space
+            # lives in the /data and /tmp emptyDirs
+            readOnlyRootFilesystem: true
           readinessProbe:
             httpGet:
               path: /healthz
@@ -96,9 +102,14 @@ spec:
             periodSeconds: 30
           volumeMounts:
             - name: data
-              mountPath: /data # writable dir for the grype vulnerability DB and scan temp files
+              mountPath: /data # writable dir for the grype vulnerability DB, scan history and reports
+            - name: tmp
+              mountPath: /tmp # writable dir for image layers and temp files (root filesystem is read-only)
 # DB_CA_MOUNT_PLACEHOLDER
       volumes:
         - name: data
           emptyDir: {}
+        - name: tmp
+          emptyDir:
+            sizeLimit: 4Gi
 # DB_CA_VOLUME_PLACEHOLDER

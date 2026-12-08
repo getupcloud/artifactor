@@ -1,6 +1,7 @@
 # OpenShift/OKD: SecurityContextConstraints + RBAC that let the artifactor
-# service account run its pod (uid/gid 65532, emptyDir volume for the grype
-# DB). Created only when openshift.enabled is true; requires cluster-admin.
+# service account run its pod (uid/gid 65532, read-only root filesystem,
+# emptyDir volumes for the grype DB and /tmp). Created only when
+# openshift.enabled is true; requires cluster-admin.
 {{- if .Values.openshift.enabled }}
 apiVersion: security.openshift.io/v1
 kind: SecurityContextConstraints
@@ -9,7 +10,7 @@ metadata:
   labels:
     {{- include "artifactor.labels" . | nindent 4 }}
   annotations:
-    kubernetes.io/description: Allows artifactor to run as uid/gid 65532 with its own volumes (emptyDir for the grype DB).
+    kubernetes.io/description: Allows artifactor to run as uid/gid 65532 with a read-only root filesystem and its own volumes (emptyDirs for the grype DB and /tmp).
 allowHostDirVolumePlugin: false
 allowHostIPC: false
 allowHostNetwork: false
@@ -25,7 +26,7 @@ fsGroup:
     - min: 65532
       max: 65532
 priority: null
-readOnlyRootFilesystem: false
+readOnlyRootFilesystem: true
 requiredDropCapabilities:
   - ALL
 runAsUser:

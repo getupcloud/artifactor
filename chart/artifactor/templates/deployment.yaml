@@ -32,6 +32,8 @@ spec:
             - name: metrics
               containerPort: 9090
           env:
+            - name: TMPDIR
+              value: /tmp # writable emptyDir (image layers + temp files)
             - name: DB_DIR
               value: {{ .Values.dbDir | quote }}
             # save every successful scan under /data/history (survives
@@ -86,7 +88,9 @@ spec:
             periodSeconds: {{ .Values.probes.liveness.periodSeconds }}
           volumeMounts:
             - name: data
-              mountPath: /data # writable dir for the grype vulnerability DB and scan temp files
+              mountPath: /data # writable dir for the grype vulnerability DB, scan history and reports
+            - name: tmp
+              mountPath: /tmp # writable dir for image layers and temp files (root filesystem is read-only)
             {{- if .Values.dbCaCert }}
             - name: db-ca
               mountPath: /etc/artifactor/ca
@@ -95,6 +99,9 @@ spec:
       volumes:
         - name: data
           emptyDir: {}
+        - name: tmp
+          emptyDir:
+            sizeLimit: {{ .Values.persistence.tmp.sizeLimit }}
         {{- if .Values.dbCaCert }}
         - name: db-ca
           configMap:

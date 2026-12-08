@@ -51,11 +51,12 @@ resources:
     cpu: "2"
     memory: 4Gi
 
-# -- Pod-level security context (uid 65532 is the image user and the uid the
-# OpenShift SCC requires).
+# -- Pod-level security context (uid/gid 65532 is the image user and the
+# uid/gid the OpenShift SCC requires).
 podSecurityContext:
   runAsNonRoot: true
   runAsUser: 65532
+  runAsGroup: 65532
   fsGroup: 65532
   seccompProfile:
     type: RuntimeDefault
@@ -65,6 +66,15 @@ containerSecurityContext:
   allowPrivilegeEscalation: false
   capabilities:
     drop: ["ALL"]
+  # the container root filesystem is read-only; writable space lives in the
+  # /data and /tmp emptyDirs
+  readOnlyRootFilesystem: true
+
+# -- Size limits of the writable emptyDirs (the grype DB + history live in
+# /data; image layers and temp files of syft/grype and VEX uploads go to /tmp).
+persistence:
+  tmp:
+    sizeLimit: 4Gi
 
 probes:
   readiness:

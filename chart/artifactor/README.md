@@ -35,6 +35,9 @@ kubectl port-forward -n artifactor svc/artifactor 8080:8080
 | `concurrency` | `3` | images scanned in parallel |
 | `dbDir` / `historyDir` | `/data/db` / `/data/history` | paths inside the pod (emptyDir `/data`) |
 | `resources` | requests `100m`/`256Mi`, limits `2`/`4Gi` | container resources |
+| `podSecurityContext` | `runAsUser`/`runAsGroup`/`fsGroup` `65532`, `runAsNonRoot`, `seccompProfile RuntimeDefault` | pod-level security context (uid/gid 65532 is the image user) |
+| `containerSecurityContext` | `allowPrivilegeEscalation`/`readOnlyRootFilesystem` `true`, `capabilities.drop ALL` | container-level security context (read-only root filesystem; writable space lives in the `/data` and `/tmp` emptyDirs) |
+| `persistence.tmp.sizeLimit` | `4Gi` | size limit of the `/tmp` emptyDir (image layers and temp files of syft/grype and VEX uploads) |
 | `dbCaCert` | `""` | PEM CA of the grype DB server: creates the ConfigMap, mount and `DB_CA_CERT` |
 | `imagePullSecret.create` / `.dockerconfigjson` | `false` / `""` | dockerconfigjson Secret (plain JSON; base64-encoded by the chart) |
 | `openshift.enabled` | `false` | OpenShift SCC + RBAC (requires cluster-admin) |

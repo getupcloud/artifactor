@@ -407,19 +407,29 @@ func buildScanPod(image string, o inClusterOpts, withCA bool) *corev1.Pod {
 		Image:           image,
 		ImagePullPolicy: pullPolicy,
 		Args:            scanPodArgs(o),
+		Env: []corev1.EnvVar{
+			// image layers and temp files of syft/grype go to os.TempDir()
+			// (/tmp, the writable emptyDir — the root filesystem is read-only)
+			{Name: "TMPDIR", Value: "/tmp"},
+		},
 		VolumeMounts: []corev1.VolumeMount{
 			{Name: "data", MountPath: "/data"},
+			{Name: "tmp", MountPath: "/tmp"},
 		},
 		// same hardening as the artifactor deployment (also required by the
 		// OpenShift artifactor SCC)
 		SecurityContext: &corev1.SecurityContext{
 			AllowPrivilegeEscalation: boolPtr(false),
 			Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
+			ReadOnlyRootFilesystem:   boolPtr(true),
 		},
 		Resources: podResources(o.Resources),
 	}
 	volumes := []corev1.Volume{
 		{Name: "data", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
+		{Name: "tmp", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{
+			SizeLimit: resource.NewQuantity(4<<30, resource.BinarySI),
+		}}},
 	}
 	if withCA {
 		container.VolumeMounts = append(container.VolumeMounts, corev1.VolumeMount{
@@ -441,11 +451,12 @@ func buildScanPod(image string, o inClusterOpts, withCA bool) *corev1.Pod {
 		Spec: corev1.PodSpec{
 			ServiceAccountName: "artifactor",
 			RestartPolicy:      corev1.RestartPolicyNever,
-			// same security settings as the artifactor deployment: uid 65532
-			// and fsGroup 65532 so the emptyDir volumes are writable
+			// same security settings as the artifactor deployment: uid/gid
+			// 65532 and fsGroup 65532 so the emptyDir volumes are writable
 			SecurityContext: &corev1.PodSecurityContext{
 				RunAsNonRoot: boolPtr(true),
 				RunAsUser:    int64Ptr(65532),
+				RunAsGroup:   int64Ptr(65532),
 				FSGroup:      int64Ptr(65532),
 				SeccompProfile: &corev1.SeccompProfile{
 					Type: corev1.SeccompProfileTypeRuntimeDefault,

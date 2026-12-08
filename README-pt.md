@@ -274,6 +274,8 @@ O workflow `release` (disparado manualmente na aba **Actions**) lê a variável 
 O scanner usa uma ServiceAccount dedicada com permissões mínimas (ClusterRole):
 `pods` (list/get/watch), `replicasets` (list/get — para resolver a cadeia de owners Pod → ReplicaSet → Deployment e exibir o controller de cada imagem), `serviceaccounts` (get) e `secrets` (get) — estes dois últimos apenas para resolver os `imagePullSecrets` referenciados pelos Pods/SAs.
 
+O Helm chart suporta um **modo RBAC namespaced** (`rbac.scope=namespaced`) que elimina o acesso de leitura a todos os secrets do cluster: o ClusterRole mantém apenas `pods`/`replicasets` e o chart renderiza um `Role`+`RoleBinding` por namespace em `rbac.namespaces`, concedendo `get` em `serviceaccounts`/`secrets` **apenas lá** (o deployment também recebe `NAMESPACE=<lista>`, então o discovery coincide com as permissões; `rbac.namespaces` é obrigatório e o render falha se vazio). Isso limita o raio de impacto — um pod do artifactor comprometido só consegue ler os pull secrets dos namespaces listados — ao custo de não escanear (nem ler secrets de) qualquer outro namespace. O `artifactor install` e o `--in-cluster` mantêm o ClusterRole cluster-wide.
+
 ## Limitações conhecidas
 
 - Imagens hospedadas em registries sem rota de rede a partir do Pod do scanner ficam com status `error`.

@@ -1,0 +1,44 @@
+{{/* Namespaced RBAC mode (rbac.scope=namespaced): instead of the cluster-wide
+serviceaccounts/secrets rules of the ClusterRole, grant get on those two
+resources only inside rbac.namespaces via a Role + RoleBinding per
+namespace. The deployment gets NAMESPACE=<same list>, so discovery only
+ever reads secrets in the granted namespaces. Renders nothing when
+rbac.scope=cluster (the default). */}}
+{{- if eq .Values.rbac.scope "namespaced" }}
+{{- if not .Values.rbac.namespaces }}
+{{- fail "rbac.namespaces must not be empty when rbac.scope is namespaced" }}
+{{- end }}
+{{- range $ns := .Values.rbac.namespaces }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "artifactor.fullname" $ }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "artifactor.labels" $ | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["serviceaccounts"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "artifactor.fullname" $ }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "artifactor.labels" $ | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "artifactor.fullname" $ }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "artifactor.serviceAccountName" $ }}
+    namespace: {{ $.Release.Namespace }}
+{{ end }}
+{{- end }}

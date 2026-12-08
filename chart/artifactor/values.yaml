@@ -19,6 +19,19 @@ serviceAccount:
   # -- Name of an existing ServiceAccount to use when create is false.
   name: ""
 
+rbac:
+  # -- RBAC mode: "cluster" keeps the current cluster-wide ClusterRole
+  # (serviceaccounts/secrets readable in every namespace); "namespaced"
+  # scopes those two permissions to rbac.namespaces via a Role +
+  # RoleBinding per namespace and sets NAMESPACE to the same list, so
+  # discovery only reads the granted namespaces (the ClusterRole keeps
+  # only pods/replicasets).
+  scope: cluster
+  # -- Namespaces the scanner reads serviceaccounts and secrets from when
+  # rbac.scope=namespaced (also passed as NAMESPACE); required in that
+  # mode (rendering fails when empty).
+  namespaces: []
+
 # -- Customer name, shown as [customer/cluster] in the logs and report title.
 customerName: ""
 # -- Cluster name, shown as [customer/cluster] in the logs and report title.

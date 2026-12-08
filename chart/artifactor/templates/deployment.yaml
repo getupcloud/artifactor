@@ -54,6 +54,11 @@ spec:
               value: {{ .Values.goMainModulePseudoVersions | quote }}
             - name: SCAN_INTERVAL
               value: {{ .Values.scanInterval | quote }}
+            {{- if eq .Values.rbac.scope "namespaced" }}
+            # scan only the namespaces the RBAC grants (role.yaml)
+            - name: NAMESPACE
+              value: {{ join "," .Values.rbac.namespaces | quote }}
+            {{- end }}
             - name: CONCURRENCY
               value: {{ .Values.concurrency | quote }}
             # skip the EC2 IMDS fallback when no IRSA/web-identity creds

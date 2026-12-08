@@ -93,7 +93,13 @@
   e `/tmp` (`TMPDIR=/tmp`, `sizeLimit` 4Gi — `persistence.tmp.sizeLimit`;
   as camadas de imagem e temp files do syft/grype e dos uploads VEX vão
   para `/tmp`); o container declara `ephemeral-storage` request 4Gi /
-  limit 12Gi para o scheduler contabilizar os emptyDirs.
+  limit 12Gi para o scheduler contabilizar os emptyDirs. RBAC:
+  `rbac.scope=cluster` (default, ClusterRole cluster-wide com
+  serviceaccounts/secrets em todos os namespaces) ou `namespaced`
+  (ClusterRole só com pods/replicasets + `Role`/`RoleBinding` por
+  namespace de `rbac.namespaces` com get em serviceaccounts/secrets,
+  env `NAMESPACE=<lista>`; lista vazia falha o render — template
+  `role.yaml`).
 - `.goreleaser.yaml`, `Makefile`, `Dockerfile` (imagem de produção),
   `Dockerfile.session` (container de sessão: `make build-session`),
   `SESSION.md` (bootstrap de sessão — aponta para este arquivo),
@@ -381,4 +387,6 @@
   `ephemeral-storage` request/limit 4Gi/12Gi (contabilização dos
   emptyDirs no scheduler), visibilidade dos main modules Go com
   pseudo-versão (`unevaluatedPackages` por imagem no SPA/API) +
-  `--go-main-module-pseudo-versions`.)
+  `--go-main-module-pseudo-versions`, modo RBAC namespaced no chart
+  (`rbac.scope`/`rbac.namespaces`: Role/RoleBinding por namespace em
+  vez do get cluster-wide de secrets).)

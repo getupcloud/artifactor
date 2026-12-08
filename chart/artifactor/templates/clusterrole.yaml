@@ -2,6 +2,10 @@
 #   - pods: list/get/watch   -> discover which images run in the cluster
 #   - serviceaccounts: get   -> imagePullSecrets merged into pods by the SA
 #   - secrets: get           -> read the referenced imagePullSecrets
+{{- if eq .Values.rbac.scope "namespaced" }}
+#   (rbac.scope=namespaced: serviceaccounts/secrets are NOT granted here —
+#    role.yaml grants them per namespace in rbac.namespaces instead)
+{{- end }}
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -12,12 +16,14 @@ rules:
   - apiGroups: [""]
     resources: ["pods"]
     verbs: ["list", "get", "watch"]
+  {{- if eq .Values.rbac.scope "cluster" }}
   - apiGroups: [""]
     resources: ["serviceaccounts"]
     verbs: ["get"]
   - apiGroups: [""]
     resources: ["secrets"]
     verbs: ["get"]
+  {{- end }}
   # to resolve the ReplicaSet -> Deployment owner chain of pods
   - apiGroups: ["apps"]
     resources: ["replicasets"]

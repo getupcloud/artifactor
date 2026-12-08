@@ -29,6 +29,8 @@ kubectl port-forward -n artifactor svc/artifactor 8080:8080
 |-------|---------|-------------|
 | `image.repository` / `image.tag` | `ghcr.io/getupcloud/artifactor` / chart `appVersion` | scanner container image |
 | `image.pullPolicy` | `IfNotPresent` | image pull policy |
+| `rbac.scope` | `cluster` | `cluster` = cluster-wide ClusterRole (current behavior; serviceaccounts/secrets readable in every namespace); `namespaced` = ClusterRole keeps only pods/replicasets and a Role + RoleBinding per namespace in `rbac.namespaces` grants serviceaccounts/secrets there (see "RBAC modes") |
+| `rbac.namespaces` | `[]` | namespaces the scanner reads serviceaccounts/secrets from when `rbac.scope=namespaced` (also passed as `NAMESPACE`); required in that mode |
 | `customerName` / `clusterName` | `""` | shown as `[customer/cluster]` in logs and report title |
 | `scanOnStart` | `true` | runs one scan as soon as the grype DB is ready at startup (the `scanInterval` ticker still applies) |
 | `goMainModulePseudoVersions` | `false` | match Go **main modules** with pseudo-versions (`v0.0.0-…`) against advisories: finds CVEs otherwise silently skipped (listed as *not evaluated* per image), at the cost of false positives (VEX can suppress them) |
@@ -88,6 +90,30 @@ helm install artifactor ./chart/artifactor -n artifactor --create-namespace \
 helm install artifactor ./chart/artifactor -n artifactor --create-namespace \
   --set imagePullSecret.create=true \
   --set-file imagePullSecret.dockerconfigjson=config.json
+```
+
+## RBAC modes
+
+The scanner resolves `imagePullSecrets` from Pods and their
+ServiceAccounts, which requires `get` on `serviceaccounts` and `secrets`.
+
+- **`rbac.scope: cluster`** (default): the ClusterRole grants those two
+  permissions **in every namespace**. Simple, but a compromised
+  artifactor pod could read **every secret in the cluster** — security
+  reviews often reject tools for this reason.
+- **`rbac.scope: namespaced`**: the ClusterRole keeps only `pods` and
+  `replicasets` (cluster-wide), and the chart renders a `Role` +
+  `RoleBinding` per namespace listed in `rbac.namespaces`, granting
+  `serviceaccounts`/`secrets` **only in those namespaces**. The
+  deployment also gets `NAMESPACE=<same list>`, so discovery only reads
+  the granted namespaces. `rbac.namespaces` is required in this mode
+  (rendering fails when empty) and must include every namespace whose
+  images you want to scan.
+
+```sh
+# namespaced RBAC: only app1 and app2 pull secrets are readable
+helm install artifactor ./chart/artifactor -n artifactor --create-namespace \
+  --set rbac.scope=namespaced --set 'rbac.namespaces={app1,app2}'
 ```
 
 ## Upgrading the chart

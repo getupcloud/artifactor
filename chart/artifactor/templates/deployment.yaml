@@ -49,6 +49,9 @@ spec:
             # "Scan now" right after the install)
             - name: SCAN_ON_START
               value: {{ .Values.scanOnStart | quote }}
+            # match Go main modules with pseudo-versions (false positives!)
+            - name: GO_MAIN_MODULE_PSEUDO_VERSIONS
+              value: {{ .Values.goMainModulePseudoVersions | quote }}
             - name: SCAN_INTERVAL
               value: {{ .Values.scanInterval | quote }}
             - name: CONCURRENCY

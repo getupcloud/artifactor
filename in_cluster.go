@@ -64,6 +64,7 @@ type inClusterOpts struct {
 	AzureAuth       bool
 	KeepSBOM        bool
 	Insecure        bool
+	GoMainPseudo    bool
 	CustomerName    string
 	ClusterName     string
 	LogLevel        string
@@ -575,6 +576,9 @@ func scanPodArgs(o inClusterOpts) []string {
 	}
 	if o.IgnoreDB {
 		args = append(args, "--ignore-grype-db-unavailable")
+	}
+	if o.GoMainPseudo {
+		args = append(args, "--go-main-module-pseudo-versions")
 	}
 	if len(o.Namespaces) > 0 {
 		args = append(args, "--namespace="+strings.Join(o.Namespaces, ","))

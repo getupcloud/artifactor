@@ -132,6 +132,7 @@ func runScanCmd(args []string) {
 		gcpAuth            = fs.Bool("gcp-auth", envBool("GCP_AUTH", true), "authenticate to Google registries (gcr.io/Artifact Registry) via GKE Workload Identity when no pull secret matches")
 		azureAuth          = fs.Bool("azure-auth", envBool("AZURE_AUTH", true), "authenticate to Azure Container Registry via Microsoft Entra Workload ID when no pull secret matches")
 		keepSBOM           = fs.Bool("keep-sbom", envBool("KEEP_SBOM", true), "keep the syft SBOM of each image in memory (needed by --export-sbom; disable to save memory)")
+		goMainPseudo       = fs.Bool("go-main-module-pseudo-versions", envBool("GO_MAIN_MODULE_PSEUDO_VERSIONS", false), "match the Go main module against advisories even when its version is a pseudo-version (v0.0.0-...): finds CVEs otherwise silently skipped, at the cost of false positives (VEX can suppress them)")
 		insecure           = fs.Bool("insecure-skip-tls", envBool("INSECURE_SKIP_TLS", false), "skip TLS certificate verification for remote servers (image registries, the vulnerability-name refresh and direct grype DB downloads)")
 		customerName       = fs.String("customer-name", os.Getenv("CUSTOMER_NAME"), "customer name shown in the execution logs and report title")
 		clusterName        = fs.String("cluster-name", os.Getenv("CLUSTER_NAME"), "cluster name shown in the execution logs and report title")
@@ -220,6 +221,7 @@ func runScanCmd(args []string) {
 			AzureAuth:       *azureAuth,
 			KeepSBOM:        *keepSBOM,
 			Insecure:        *insecure,
+			GoMainPseudo:    *goMainPseudo,
 			CustomerName:    *customerName,
 			ClusterName:     *clusterName,
 			LogLevel:        *logLevel,
@@ -247,7 +249,7 @@ func runScanCmd(args []string) {
 			allDir:   *exportAll,
 			csvPath:  *exportCSV,
 			tarPath:  *exportTar,
-		}, *dbDir, *dbUpdate, *dbCaCert, *dbDirect, *ignoreDB, *fromSBOM, vexDocs, namespaces, *labelSelector, *platform, *scanTimeout, *concurrency, *ecrAuth, *gcpAuth, *azureAuth, *keepSBOM, *insecure, *customerName, *clusterName, *openReport)
+		}, *dbDir, *dbUpdate, *dbCaCert, *dbDirect, *ignoreDB, *fromSBOM, vexDocs, namespaces, *labelSelector, *platform, *scanTimeout, *concurrency, *ecrAuth, *gcpAuth, *azureAuth, *keepSBOM, *insecure, *goMainPseudo, *customerName, *clusterName, *openReport)
 		if err != nil {
 			fatalf("export: %v", err)
 		}
@@ -315,19 +317,20 @@ func runScanCmd(args []string) {
 	var sc *scanner.Scanner
 	if *fromSBOM != "" || k8sErr == nil {
 		sc = scanner.New(scanner.Options{
-			Namespaces:    namespaces,
-			LabelSelector: *labelSelector,
-			FromSBOM:      *fromSBOM,
-			ECR:           ecrProvider,
-			GCP:           gcpProvider,
-			Azure:         azureProvider,
-			KeepSBOM:      *keepSBOM,
-			Insecure:      *insecure,
-			Platform:      *platform,
-			Timeout:       *scanTimeout,
-			Concurrency:   *concurrency,
-			Store:         store,
-			VexDocs:       vexDocs,
+			Namespaces:                 namespaces,
+			LabelSelector:              *labelSelector,
+			FromSBOM:                   *fromSBOM,
+			ECR:                        ecrProvider,
+			GCP:                        gcpProvider,
+			Azure:                      azureProvider,
+			KeepSBOM:                   *keepSBOM,
+			Insecure:                   *insecure,
+			Platform:                   *platform,
+			Timeout:                    *scanTimeout,
+			Concurrency:                *concurrency,
+			Store:                      store,
+			GoMainModulePseudoVersions: *goMainPseudo,
+			VexDocs:                    vexDocs,
 		})
 	}
 
@@ -637,7 +640,7 @@ func runCatCmd(args []string) {
 
 // runExport implements the --export* flags: prepare the DB, scan every image
 // once, write the requested artifacts, and exit.
-func runExport(ctx context.Context, req exportRequest, dbDir string, dbUpdate bool, dbCaCert string, dbDirect, ignoreDB bool, fromSBOM string, vexDocs []scanner.VexDoc, namespaces []string, labelSelector string, platform string, scanTimeout time.Duration, concurrency int, ecrAuth, gcpAuth, azureAuth, keepSBOM, insecure bool, customerName, clusterName, openCmd string) error {
+func runExport(ctx context.Context, req exportRequest, dbDir string, dbUpdate bool, dbCaCert string, dbDirect, ignoreDB bool, fromSBOM string, vexDocs []scanner.VexDoc, namespaces []string, labelSelector string, platform string, scanTimeout time.Duration, concurrency int, ecrAuth, gcpAuth, azureAuth, keepSBOM, insecure, goMainPseudo bool, customerName, clusterName, openCmd string) error {
 	if req.tarPath != "" && req.allDir == "" {
 		return fmt.Errorf("--export-tar requires --export <dir>")
 	}
@@ -697,20 +700,21 @@ func runExport(ctx context.Context, req exportRequest, dbDir string, dbUpdate bo
 		keepSBOM = true
 	}
 	sc := scanner.New(scanner.Options{
-		Namespaces:    namespaces,
-		LabelSelector: labelSelector,
-		FromSBOM:      fromSBOM,
-		Provider:      provider,
-		ECR:           ecrProvider,
-		GCP:           gcpProvider,
-		Azure:         azureProvider,
-		KeepSBOM:      keepSBOM,
-		Insecure:      insecure,
-		Platform:      platform,
-		Timeout:       scanTimeout,
-		Concurrency:   concurrency,
-		Store:         store,
-		VexDocs:       vexDocs,
+		Namespaces:                 namespaces,
+		LabelSelector:              labelSelector,
+		FromSBOM:                   fromSBOM,
+		Provider:                   provider,
+		ECR:                        ecrProvider,
+		GCP:                        gcpProvider,
+		Azure:                      azureProvider,
+		KeepSBOM:                   keepSBOM,
+		Insecure:                   insecure,
+		Platform:                   platform,
+		Timeout:                    scanTimeout,
+		Concurrency:                concurrency,
+		Store:                      store,
+		GoMainModulePseudoVersions: goMainPseudo,
+		VexDocs:                    vexDocs,
 	})
 
 	if fromSBOM != "" {

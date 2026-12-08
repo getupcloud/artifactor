@@ -31,6 +31,7 @@ kubectl port-forward -n artifactor svc/artifactor 8080:8080
 | `image.pullPolicy` | `IfNotPresent` | image pull policy |
 | `customerName` / `clusterName` | `""` | shown as `[customer/cluster]` in logs and report title |
 | `scanOnStart` | `true` | runs one scan as soon as the grype DB is ready at startup (the `scanInterval` ticker still applies) |
+| `goMainModulePseudoVersions` | `false` | match Go **main modules** with pseudo-versions (`v0.0.0-…`) against advisories: finds CVEs otherwise silently skipped (listed as *not evaluated* per image), at the cost of false positives (VEX can suppress them) |
 | `scanInterval` | `0` | seconds between automatic rescans (`0` = no periodic rescans) |
 | `concurrency` | `3` | images scanned in parallel |
 | `dbDir` / `historyDir` | `/data/db` / `/data/history` | paths inside the pod (emptyDir `/data`) |

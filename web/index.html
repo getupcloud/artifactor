@@ -232,6 +232,11 @@ body.sidebar-hidden .sidebar-toggle { display: flex; }
 .imgrow .name { flex: 1; }
 .imgrow .count { color: var(--muted); font-size: 11px; }
 .imgrow .err { color: var(--err); }
+.imgrow .uneval {
+  color: var(--medium); font-size: 10.5px; font-weight: 600;
+  border: 1px solid var(--medium); border-radius: 8px; padding: 1px 6px;
+  white-space: nowrap; cursor: help;
+}
 .img-copy {
   display: none; background: none; border: 0; padding: 0 2px;
   color: var(--muted); font-size: 13px; line-height: 1; cursor: pointer;
@@ -962,8 +967,16 @@ function renderImageList() {
     const row = document.createElement("div");
     row.className = "imgrow" + (state.selected === img.image ? " active" : "");
     const dot = '<span class="dot ' + img.status + '"></span>';
+    const uneval = (img.unevaluatedPackages || []);
+    const unevalTitle = esc("Not evaluated by the CVE matchers:\n" +
+      uneval.map((p) => p.name + "@" + p.version + " — " + p.reason).join("\n") +
+      "\n(enable GO_MAIN_MODULE_PSEUDO_VERSIONS to match pseudo-versions)");
+    const unevalBadge = img.status === "scanned" && uneval.length
+      ? '<span class="uneval" title="' + unevalTitle + '">' +
+        uneval.length + " not evaluated</span>"
+      : "";
     const badge = img.status === "scanned"
-      ? '<span class="count">' + img.cveCount + " CVEs</span>"
+      ? '<span class="count">' + img.cveCount + " CVEs</span>" + unevalBadge
       : img.status === "error" ? '<span class="err">error</span>'
       : img.status === "canceled" ? '<span class="count">canceled</span>'
       : '<span class="count">…</span>';

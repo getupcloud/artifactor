@@ -27,6 +27,10 @@ clusterName: ""
 # -- Run one scan as soon as the grype vulnerability DB is ready at startup
 # (the scanInterval ticker still applies).
 scanOnStart: true
+# -- Match the Go main module against advisories even when its version is a
+# pseudo-version (v0.0.0-...): finds CVEs otherwise silently skipped, at the
+# cost of false positives (VEX can suppress them).
+goMainModulePseudoVersions: false
 # -- Seconds between automatic rescans (0 = no periodic rescans).
 scanInterval: 0
 # -- Number of images scanned in parallel.

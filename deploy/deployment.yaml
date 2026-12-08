@@ -54,6 +54,10 @@ spec:
             # clicking "Scan now" right after the install)
             - name: SCAN_ON_START
               value: "true"
+            # match Go main modules with pseudo-versions (v0.0.0-...): finds
+            # CVEs otherwise silently skipped, at the cost of false positives
+            - name: GO_MAIN_MODULE_PSEUDO_VERSIONS
+              value: "false"
             - name: SCAN_INTERVAL
               value: "0"
             - name: CONCURRENCY

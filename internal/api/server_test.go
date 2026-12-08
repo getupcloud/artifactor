@@ -119,6 +119,34 @@ func TestImagesSummary(t *testing.T) {
 	}
 }
 
+// TestImagesUnevaluatedPackages checks that the Go main modules skipped by
+// the golang matcher surface in /api/images as unevaluatedPackages.
+func TestImagesUnevaluatedPackages(t *testing.T) {
+	store := scanner.NewStore()
+	store.SetImages([]string{"ghcr.io/org/app:v1"})
+	store.Put(scanner.Result{
+		Image: "ghcr.io/org/app:v1", Status: scanner.StatusScanned,
+		Severities: map[string]int{},
+		Unevaluated: []scanner.UnevaluatedPackage{
+			{Name: "github.com/coredns/coredns", Version: "v0.0.0-20260710050435-424d125775cd", Reason: "main module with pseudo-version"},
+		},
+	})
+	srv := New(Options{Store: store, SPA: []byte("<!-- EXPORT_DATA -->"), Mode: "test"})
+
+	images := getJSON(t, srv.Handler(), "/api/images")
+	if len(images) != 1 {
+		t.Fatalf("got %d images, want 1", len(images))
+	}
+	uneval, ok := images[0]["unevaluatedPackages"].([]any)
+	if !ok || len(uneval) != 1 {
+		t.Fatalf("unevaluatedPackages = %v, want 1 entry", images[0]["unevaluatedPackages"])
+	}
+	entry := uneval[0].(map[string]any)
+	if entry["name"] != "github.com/coredns/coredns" || entry["reason"] != "main module with pseudo-version" {
+		t.Errorf("unevaluatedPackages[0] = %v", entry)
+	}
+}
+
 func TestCVEArtifactFilter(t *testing.T) {
 	srv, _ := testServer(t)
 	// filter by artifact (syft package) name: only libssl3 matches "ssl"

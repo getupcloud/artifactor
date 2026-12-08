@@ -30,7 +30,11 @@
 - `internal/scanner/` — pipeline: discovery → syft/grype → store;
   `grypedb.go` (curator/provider do DB), `grypedbdirect.go` (download
   direto), `scanstats.go` (stats incl. taxas de erro por registry),
-  `grypelog.go` (roteia logs do grype pelo logx).
+  `grypelog.go` (roteia logs do grype pelo logx). Módulos principais Go
+  com pseudo-versão (`v0.0.0-…`) ou `(devel)` são pulados em silêncio
+  pelo matcher golang — ficam expostos como `unevaluatedPackages` em
+  `/api/images` e no SPA; `--go-main-module-pseudo-versions` liga a
+  comparação (falsos positivos).
 - `internal/selfupdate/` — check do último release do GitHub no início do
   scan e substituição do binário local (download do asset tar.gz, extração
   do binário, rename atômico, fallback `sudo install`).
@@ -185,6 +189,10 @@
   `--scan-interval`, `--scan-on-start` (dispara um scan assim que o banco
   grype fica pronto; default `false` no CLI e `true` no deployment/chart —
   sem banco disponível o trigger é pulado com warning, sem erro de scan),
+  `--go-main-module-pseudo-versions` (env `GO_MAIN_MODULE_PSEUDO_VERSIONS`,
+  default `false`; liga a comparação do main module Go com pseudo-versão
+  no matcher golang — sem a flag esses pacotes são pulados e expostos
+  como `unevaluatedPackages` por imagem no SPA/API),
   `--concurrency`,
   `--scan-timeout`, `--platform`, `--keep-sbom`, `--ecr-auth`, `--gcp-auth`
   (GKE Workload Identity), `--azure-auth` (Entra Workload ID),
@@ -371,4 +379,6 @@
   emptyDir `/tmp` (`TMPDIR=/tmp`, sizeLimit 4Gi) no chart, no deployment
   do `install`, no pod in-cluster e no SCC, sizeLimit 8Gi no `/data` +
   `ephemeral-storage` request/limit 4Gi/12Gi (contabilização dos
-  emptyDirs no scheduler).)
+  emptyDirs no scheduler), visibilidade dos main modules Go com
+  pseudo-versão (`unevaluatedPackages` por imagem no SPA/API) +
+  `--go-main-module-pseudo-versions`.)

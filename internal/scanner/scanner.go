@@ -20,6 +20,7 @@ import (
 	"github.com/anchore/grype/grype/match"
 	"github.com/anchore/grype/grype/matcher"
 	"github.com/anchore/grype/grype/matcher/dpkg"
+	"github.com/anchore/grype/grype/matcher/golang"
 	"github.com/anchore/grype/grype/matcher/rpm"
 	"github.com/anchore/grype/grype/matcher/stock"
 	"github.com/anchore/grype/grype/pkg"
@@ -92,6 +93,16 @@ type CVE struct {
 	VexFile   string `json:"vexFile,omitempty"`
 }
 
+// UnevaluatedPackage is a package that the CVE matchers did not evaluate:
+// a Go main module whose version is a pseudo-version or "(devel)", which
+// the golang matcher skips silently (unless the comparison is explicitly
+// enabled with --go-main-module-pseudo-versions).
+type UnevaluatedPackage struct {
+	Name    string `json:"name"`
+	Version string `json:"version"`
+	Reason  string `json:"reason"`
+}
+
 // Result is the scan result for one image.
 type Result struct {
 	Image         string         `json:"image"`
@@ -109,6 +120,10 @@ type Result struct {
 	SBOM          []byte         `json:"-"` // syft JSON SBOM of the image (used by --export-sbom)
 	Bytes         int64          `json:"-"` // bytes received for this image (compressed size pulled from the registry, or the SBOM file size)
 
+	// Unevaluated lists the Go main modules the golang matcher skipped
+	// (pseudo-version or "(devel)"); surfaced in /api/images and the SPA.
+	Unevaluated []UnevaluatedPackage `json:"-"`
+
 	// raw grype matches and package context of the image (pre-VEX), kept so
 	// the VEX documents can be re-applied without re-running the scan
 	// (no image pull, no DB access, no SBOM regeneration). Read-only after
@@ -119,26 +134,28 @@ type Result struct {
 
 // Summary is the API-facing projection of a Result.
 type Summary struct {
-	Image         string         `json:"image"`
-	Status        string         `json:"status"`
-	Error         string         `json:"error,omitempty"`
-	ScannedAt     *time.Time     `json:"scannedAt,omitempty"`
-	Distro        string         `json:"distro,omitempty"`
-	ArtifactCount int            `json:"artifactCount"`
-	CVECount      int            `json:"cveCount"`
-	Severities    map[string]int `json:"severities"`
+	Image               string               `json:"image"`
+	Status              string               `json:"status"`
+	Error               string               `json:"error,omitempty"`
+	ScannedAt           *time.Time           `json:"scannedAt,omitempty"`
+	Distro              string               `json:"distro,omitempty"`
+	ArtifactCount       int                  `json:"artifactCount"`
+	CVECount            int                  `json:"cveCount"`
+	Severities          map[string]int       `json:"severities"`
+	UnevaluatedPackages []UnevaluatedPackage `json:"unevaluatedPackages,omitempty"`
 }
 
 func (r *Result) summary() Summary {
 	return Summary{
-		Image:         r.Image,
-		Status:        r.Status,
-		Error:         r.Error,
-		ScannedAt:     r.ScannedAt,
-		Distro:        r.Distro,
-		ArtifactCount: len(r.Artifacts),
-		CVECount:      len(r.Cves),
-		Severities:    r.Severities,
+		Image:               r.Image,
+		Status:              r.Status,
+		Error:               r.Error,
+		ScannedAt:           r.ScannedAt,
+		Distro:              r.Distro,
+		ArtifactCount:       len(r.Artifacts),
+		CVECount:            len(r.Cves),
+		Severities:          r.Severities,
+		UnevaluatedPackages: r.Unevaluated,
 	}
 }
 
@@ -410,6 +427,10 @@ type Options struct {
 	Timeout       time.Duration
 	Concurrency   int
 	Store         *Store
+	// GoMainModulePseudoVersions enables grype's golang matcher comparison
+	// for main modules with pseudo-versions (v0.0.0-...): finds CVEs that
+	// are otherwise silently skipped, at the cost of false positives.
+	GoMainModulePseudoVersions bool
 	// VexDocs holds the resolved VEX documents (OpenVEX or CSAF, already
 	// validated by ResolveVexFiles): the startup --vex files. The active
 	// set can be replaced at runtime with SetVexDocs (uploads via the UI).
@@ -431,7 +452,7 @@ func New(opts Options) *Scanner {
 	}
 	return &Scanner{
 		opts:     opts,
-		matchers: defaultMatchers(),
+		matchers: defaultMatchers(opts.GoMainModulePseudoVersions),
 		provider: opts.Provider,
 		vexDocs:  append([]VexDoc(nil), opts.VexDocs...),
 	}
@@ -468,12 +489,18 @@ func (s *Scanner) Provider() vulnerability.Provider {
 }
 
 // defaultMatchers mirrors the matcher configuration grype's CLI uses by
-// default.
-func defaultMatchers() []match.Matcher {
+// default. allowMainModulePseudoVersions enables the golang matcher
+// comparison of Go main modules whose version is a pseudo-version
+// (v0.0.0-...); with it disabled (the grype CLI default) those packages
+// are skipped silently and surface as UnevaluatedPackage instead.
+func defaultMatchers(allowMainModulePseudoVersions bool) []match.Matcher {
 	return matcher.NewDefaultMatchers(matcher.Config{
 		Stock: stock.MatcherConfig{UseCPEs: true},
 		Dpkg:  dpkg.MatcherConfig{MissingEpochStrategy: version.MissingEpochStrategyZero},
 		Rpm:   rpm.MatcherConfig{MissingEpochStrategy: version.MissingEpochStrategyAuto},
+		Golang: golang.MatcherConfig{
+			AllowMainModulePseudoVersionComparison: allowMainModulePseudoVersions,
+		},
 	})
 }
 
@@ -530,7 +557,7 @@ func (s *Scanner) RunOnce(ctx context.Context, client *k8s.Client) error {
 				totalBytes.Add(result.Bytes)
 				switch result.Status {
 				case StatusScanned:
-					logx.Infof("scanned %s: %d artifacts, %d CVE(s) in %s (%d/%d)", img, len(result.Artifacts), len(result.Cves), time.Since(started).Round(time.Second), n, len(disc.Images))
+					logx.Infof("scanned %s: %d artifacts, %d CVE(s)%s in %s (%d/%d)", img, len(result.Artifacts), len(result.Cves), unevaluatedSummary(result.Unevaluated), time.Since(started).Round(time.Second), n, len(disc.Images))
 				case StatusError:
 					logx.Errorf("scan failed for %s: %s", img, result.Error)
 				}
@@ -643,6 +670,7 @@ func (s *Scanner) scanImage(ctx context.Context, imageRef string, pullSecrets []
 	}
 
 	result.Artifacts = packageArtifacts(*sbo)
+	result.Unevaluated = unevaluatedGoMainModules(*sbo, s.opts.GoMainModulePseudoVersions)
 
 	// 2. grype: match CVEs against the SBOM packages. The raw matches are
 	//    kept for later VEX reprocessing (no rescan needed).
@@ -677,6 +705,57 @@ func packageArtifacts(s sbom.SBOM) []Artifact {
 		return artifacts[i].Name < artifacts[j].Name
 	})
 	return artifacts
+}
+
+// unevaluatedSummary is the scan log suffix reporting the packages the
+// matchers did not evaluate ("" when none).
+func unevaluatedSummary(unevaluated []UnevaluatedPackage) string {
+	if len(unevaluated) == 0 {
+		return ""
+	}
+	return fmt.Sprintf(", %d package(s) not evaluated", len(unevaluated))
+}
+
+// isPseudoVersion reports whether v is a Go pseudo-version
+// (v0.0.0-<timestamp>-<commit>, the version the Go toolchain records for
+// main modules built from a VCS revision without a semver tag).
+func isPseudoVersion(v string) bool {
+	return strings.HasPrefix(v, "v0.0.0-")
+}
+
+// isDevelVersion reports whether v is the Go "(devel)" placeholder used
+// when no version information is embedded in the binary at all.
+func isDevelVersion(v string) bool {
+	return strings.HasPrefix(v, "(devel)")
+}
+
+// unevaluatedGoMainModules returns the Go main modules of the SBOM whose
+// version the golang matcher cannot use for CVE matching: pseudo-versions
+// (v0.0.0-...) — skipped unless allowPseudo is set — and "(devel)", which
+// is always skipped. The condition mirrors the golang matcher of grype so
+// the reported packages are exactly the ones silently not matched.
+func unevaluatedGoMainModules(s sbom.SBOM, allowPseudo bool) []UnevaluatedPackage {
+	out := []UnevaluatedPackage{}
+	for _, p := range s.Artifacts.Packages.Sorted() {
+		if p.Type != syftPkg.GoModulePkg {
+			continue
+		}
+		md, ok := p.Metadata.(syftPkg.GolangBinaryBuildinfoEntry)
+		if !ok || md.MainModule == "" || md.MainModule != p.Name {
+			continue
+		}
+		entry := UnevaluatedPackage{Name: p.Name, Version: p.Version}
+		switch {
+		case isDevelVersion(p.Version):
+			entry.Reason = "main module built from source ((devel))"
+		case isPseudoVersion(p.Version) && !allowPseudo:
+			entry.Reason = "main module with pseudo-version"
+		default:
+			continue
+		}
+		out = append(out, entry)
+	}
+	return out
 }
 
 // matchCVEs runs grype's vulnerability matcher over the given packages,
@@ -882,7 +961,7 @@ func (s *Scanner) runFromSBOM(ctx context.Context) error {
 				totalBytes.Add(result.Bytes)
 				switch result.Status {
 				case StatusScanned:
-					logx.Infof("scanned %s: %d artifacts, %d CVE(s) in %s (%d/%d)", names[j], len(result.Artifacts), len(result.Cves), time.Since(started).Round(time.Second), n, len(paths))
+					logx.Infof("scanned %s: %d artifacts, %d CVE(s)%s in %s (%d/%d)", names[j], len(result.Artifacts), len(result.Cves), unevaluatedSummary(result.Unevaluated), time.Since(started).Round(time.Second), n, len(paths))
 				case StatusError:
 					logx.Errorf("scan failed for %s: %s", names[j], result.Error)
 				}
@@ -943,6 +1022,7 @@ func (s *Scanner) scanSBOMFile(ctx context.Context, path string) Result {
 		}
 	}
 	result.Artifacts = packageArtifacts(*sbo)
+	result.Unevaluated = unevaluatedGoMainModules(*sbo, s.opts.GoMainModulePseudoVersions)
 
 	var matches *match.Matches
 	result.Cves, matches, err = s.matchCVEs(ctx, packages, pkgContext)

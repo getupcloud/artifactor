@@ -117,7 +117,7 @@ func TestRender(t *testing.T) {
 		ScannedAt: &scannedAt,
 	})
 
-	h := New(store)
+	h := New(store, true)
 	rr := httptest.NewRecorder()
 	h.ServeHTTP(rr, httptest.NewRequest("GET", "/metrics", nil))
 
@@ -131,6 +131,12 @@ artifactor_image_status{image="img",kind="",namespace="",object="",status="queue
 artifactor_image_status{image="nginx",kind="",namespace="",object="",status="scanned",tag="latest"} 1
 artifactor_image_status{image="registry.exemplo.com:5000/app/api",kind="deployment",namespace="prod",object="api",status="scanned",tag="v1.2.3"} 1
 artifactor_image_status{image="registry.exemplo.com:5000/app/api",kind="statefulset",namespace="staging",object="api",status="scanned",tag="v1.2.3"} 1
+# HELP artifactor_image_vulnerabilities Count of distinct CVEs of a scanned container image, per workload instance, bucketed by severity and whether a known fix exists (fixed="true"/"false"). VEX-suppressed CVEs are excluded.
+# TYPE artifactor_image_vulnerabilities gauge
+artifactor_image_vulnerabilities{fixed="false",image="registry.exemplo.com:5000/app/api",kind="deployment",namespace="prod",object="api",severity="critical",tag="v1.2.3"} 1
+artifactor_image_vulnerabilities{fixed="false",image="registry.exemplo.com:5000/app/api",kind="deployment",namespace="prod",object="api",severity="high",tag="v1.2.3"} 1
+artifactor_image_vulnerabilities{fixed="false",image="registry.exemplo.com:5000/app/api",kind="statefulset",namespace="staging",object="api",severity="critical",tag="v1.2.3"} 1
+artifactor_image_vulnerabilities{fixed="false",image="registry.exemplo.com:5000/app/api",kind="statefulset",namespace="staging",object="api",severity="high",tag="v1.2.3"} 1
 # HELP artifactor_image_cve CVE found in a scanned container image, per workload instance running it (1 = present).
 # TYPE artifactor_image_cve gauge
 artifactor_image_cve{cve="CVE-2026-1111",image="registry.exemplo.com:5000/app/api",kind="deployment",namespace="prod",object="api",severity="critical",tag="v1.2.3"} 1
@@ -230,7 +236,7 @@ func TestRenderDeduplicatesCVEs(t *testing.T) {
 				Cves:      tt.cves,
 			})
 			rr := httptest.NewRecorder()
-			New(store).ServeHTTP(rr, httptest.NewRequest("GET", "/metrics", nil))
+			New(store, true).ServeHTTP(rr, httptest.NewRequest("GET", "/metrics", nil))
 
 			var got []string
 			seen := map[string]bool{}
@@ -274,7 +280,7 @@ func TestRenderVexSuppressed(t *testing.T) {
 	})
 
 	rr := httptest.NewRecorder()
-	New(store).ServeHTTP(rr, httptest.NewRequest("GET", "/metrics", nil))
+	New(store, true).ServeHTTP(rr, httptest.NewRequest("GET", "/metrics", nil))
 	body := rr.Body.String()
 
 	for _, line := range strings.Split(body, "\n") {
@@ -316,7 +322,7 @@ func TestRenderVexSuppressedReflectsReprocess(t *testing.T) {
 	})
 	render := func() string {
 		rr := httptest.NewRecorder()
-		New(store).ServeHTTP(rr, httptest.NewRequest("GET", "/metrics", nil))
+		New(store, true).ServeHTTP(rr, httptest.NewRequest("GET", "/metrics", nil))
 		return rr.Body.String()
 	}
 
@@ -361,7 +367,7 @@ func TestRenderStableAcrossRescans(t *testing.T) {
 	}
 	render := func() string {
 		rr := httptest.NewRecorder()
-		New(store).ServeHTTP(rr, httptest.NewRequest("GET", "/metrics", nil))
+		New(store, true).ServeHTTP(rr, httptest.NewRequest("GET", "/metrics", nil))
 		return rr.Body.String()
 	}
 
@@ -377,6 +383,74 @@ func TestRenderStableAcrossRescans(t *testing.T) {
 			strconv.FormatInt(scannedAt.Unix(), 10), wantChanged, 1)
 	if first != second {
 		t.Errorf("series changed between scans with unchanged results:\n--- first ---\n%s\n--- second ---\n%s", first, second)
+	}
+}
+
+// TestVulnerabilityCounts checks the aggregation rules of the
+// artifactor_image_vulnerabilities metric: per CVE ID the highest severity
+// wins, fixed is true when ANY match has a known fix, and VEX-suppressed
+// matches are excluded.
+func TestVulnerabilityCounts(t *testing.T) {
+	got := vulnerabilityCounts([]scanner.CVE{
+		// two matches of the same CVE: one with a fix, one without ->
+		// fixed must be true; severity critical wins over medium
+		{ID: "CVE-2026-1111", Severity: "medium", FixedIn: []string{"1.2.4"}},
+		{ID: "CVE-2026-1111", Severity: "critical"},
+		{ID: "CVE-2026-2222", Severity: "high"},
+		{ID: "CVE-2026-2222", Severity: "high", VexStatus: "not_affected"},
+		{ID: "CVE-2026-3333", Severity: "low", FixedIn: []string{"2.0"}},
+		{ID: "CVE-2026-4444", Severity: "critical", VexStatus: "fixed"},
+	})
+	want := []vulnCount{
+		{severity: "critical", fixed: "true", count: 1}, // CVE-1111 (severity from the critical match, fixed OR'd from the medium one)
+		{severity: "high", fixed: "false", count: 1},    // CVE-2222 (VEX match excluded)
+		{severity: "low", fixed: "true", count: 1},      // CVE-3333
+		// CVE-4444 excluded entirely (VEX-suppressed)
+	}
+	if len(got) != len(want) {
+		t.Fatalf("vulnerabilityCounts() = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("vulnerabilityCounts()[%d] = %v, want %v", i, got[i], want[i])
+		}
+	}
+}
+
+// TestRenderNoCVEDetail checks that with cveDetail disabled the per-CVE
+// series disappear while the aggregated counts remain.
+func TestRenderNoCVEDetail(t *testing.T) {
+	store := scanner.NewStore()
+	store.SetImages([]string{"registry.exemplo.com:5000/app/api:v1.2.3"})
+	scannedAt := time.Date(2026, 11, 18, 10, 0, 0, 0, time.UTC)
+	store.Put(scanner.Result{
+		Image:     "registry.exemplo.com:5000/app/api:v1.2.3",
+		Status:    scanner.StatusScanned,
+		ScannedAt: &scannedAt,
+		Instances: []k8s.Instance{{Namespace: "prod", Controller: "deployment/api"}},
+		Cves: []scanner.CVE{
+			{ID: "CVE-2026-1111", Severity: "critical", FixedIn: []string{"1.2.4"}},
+			{ID: "CVE-2026-2222", Severity: "high", VexStatus: "not_affected"},
+		},
+	})
+
+	rr := httptest.NewRecorder()
+	New(store, false).ServeHTTP(rr, httptest.NewRequest("GET", "/metrics", nil))
+	body := rr.Body.String()
+
+	for _, forbidden := range []string{"artifactor_image_cve{", "artifactor_image_cve_vex_suppressed{", "# TYPE artifactor_image_cve"} {
+		if strings.Contains(body, forbidden) {
+			t.Errorf("cveDetail=false still renders %q:\n%s", forbidden, body)
+		}
+	}
+	for _, want := range []string{
+		"# TYPE artifactor_image_vulnerabilities gauge",
+		`artifactor_image_vulnerabilities{fixed="true",image="registry.exemplo.com:5000/app/api",kind="deployment",namespace="prod",object="api",severity="critical",tag="v1.2.3"} 1`,
+		`artifactor_image_last_scan_timestamp_seconds{image="registry.exemplo.com:5000/app/api",tag="v1.2.3"} `,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("cveDetail=false missing %q:\n%s", want, body)
+		}
 	}
 }
 
@@ -400,7 +474,7 @@ func TestSplitController(t *testing.T) {
 }
 
 func TestNotFound(t *testing.T) {
-	h := New(scanner.NewStore())
+	h := New(scanner.NewStore(), true)
 	rr := httptest.NewRecorder()
 	h.ServeHTTP(rr, httptest.NewRequest("GET", "/", nil))
 	if rr.Code != 404 {
@@ -409,7 +483,7 @@ func TestNotFound(t *testing.T) {
 }
 
 func TestRenderEmptyStore(t *testing.T) {
-	h := New(scanner.NewStore())
+	h := New(scanner.NewStore(), true)
 	rr := httptest.NewRecorder()
 	h.ServeHTTP(rr, httptest.NewRequest("GET", "/metrics", nil))
 	body := rr.Body.String()

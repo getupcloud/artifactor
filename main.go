@@ -96,6 +96,7 @@ func runScanCmd(args []string) {
 	var (
 		port               = fs.Int("port", envInt("PORT", 8080), "HTTP listen port")
 		metricsListen      = fs.String("metrics-listen", envStr("METRICS_LISTEN", ""), "listen address of the Prometheus metrics endpoint (GET /metrics): [ip][:port], both optional (defaults 0.0.0.0:9090)")
+		metricsCVEDetail   = fs.Bool("metrics-cve-detail", envBool("METRICS_CVE_DETAIL", true), "export the per-CVE series artifactor_image_cve and artifactor_image_cve_vex_suppressed in addition to the aggregated artifactor_image_vulnerabilities counts (disable to reduce cardinality; dashboards and alerts only need the counts)")
 		accessLog          = fs.Bool("access-log", envBool("ACCESS_LOG", false), "log one line per HTTP request on the SPA/API and metrics servers (GET /healthz is skipped)")
 		namespaceCSV       = fs.String("namespace", os.Getenv("NAMESPACE"), "only scan pods in these namespaces (comma-separated list; empty = all namespaces)")
 		labelSelector      = fs.String("label-selector", os.Getenv("LABEL_SELECTOR"), "only scan pods matching this Kubernetes label selector (empty = all pods)")
@@ -425,7 +426,7 @@ func runScanCmd(args []string) {
 	// Prometheus metrics on a dedicated listen address (--metrics-listen,
 	// defaults 0.0.0.0:9090). A bind failure must not take the SPA down:
 	// warn and continue without metrics.
-	var metricsHandler http.Handler = metrics.New(store)
+	var metricsHandler http.Handler = metrics.New(store, *metricsCVEDetail)
 	if *accessLog {
 		metricsHandler = api.AccessLog(metricsHandler)
 	}

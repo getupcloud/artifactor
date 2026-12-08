@@ -61,17 +61,27 @@
 - `internal/vex/` — registro em memória dos documentos VEX enviados pela UI
   (temp file por doc para o processador do grype ler, resumo OpenVEX/CSAF).
 - `internal/metrics/` — endpoint Prometheus `GET /metrics` em listen separado
-  (text exposition, sem lib externa): `artifactor_image_status` e
-  `artifactor_image_cve`, uma série por **instância de workload** (labels
-  image/tag/status ou cve/severity + namespace/kind/object do workload —
-  `kind/nome` vem do `Controller` da descoberta; imagens sem workload
-  ficam com os três vazios), renderizadas do Store a cada scrape. O
+  (text exposition, sem lib externa): `artifactor_image_status`,
+  `artifactor_image_vulnerabilities` e `artifactor_image_cve`, uma série
+  por **instância de workload** (labels
+  image/tag/status ou severity/fixed ou cve/severity +
+  namespace/kind/object do workload — `kind/nome` vem do `Controller` da
+  descoberta; imagens sem workload ficam com os três vazios),
+  renderizadas do Store a cada scrape. O gauge
+  `artifactor_image_vulnerabilities{severity,fixed}` conta **CVEs
+  distintas por severidade e fixabilidade** (`fixed="true"` = pelo menos
+  um match da CVE tem `FixedIn`; maior severidade vence; VEX excluído) —
+  cardinalidade baixa, é o que dashboards/alertas usam. As séries
+  por-CVE (`artifactor_image_cve` e `artifactor_image_cve_vex_suppressed`)
+  são opcionais via `--metrics-cve-detail`/`METRICS_CVE_DETAIL` (default
+  `true` no CLI, `false` no deployment/chart). O
   horário do scan **não** é label (recriava todas as séries a cada
   rescan e re-disparava os alertas): vive no gauge
   `artifactor_image_last_scan_timestamp_seconds{image,tag}` (Unix
   seconds, uma série por imagem escaneada; omitido quando nunca
   escaneada). CVEs suprimidas por VEX (`VexStatus` não-vazio) **não**
-  entram em `artifactor_image_cve` (não disparam os alertas); aparecem
+  entram em `artifactor_image_cve` nem na contagem (não disparam os
+  alertas); aparecem
   no gauge `artifactor_image_cve_vex_suppressed{image,tag,cve,vex_status}`
   (as partições são deduplicadas separadamente — CVE com matches
   suprimidos e não suprimidos conta nos dois). As CVEs são deduplicadas
@@ -254,6 +264,12 @@
   serve HTTP (nunca em `--in-cluster`/exports); porta inválida é fatal no
   startup; bind falho vira aviso e o scan segue (o deployment expõe a porta
   9090 como `metrics` no Service).
+- `--metrics-cve-detail` (env `METRICS_CVE_DETAIL`, default `true`) —
+  exporta as séries por-CVE `artifactor_image_cve` e
+  `artifactor_image_cve_vex_suppressed` além das contagens agregadas
+  `artifactor_image_vulnerabilities`; `false` reduz a cardinalidade
+  (dashboards/alertas só precisam das contagens) — o deployment do
+  `install` e o chart enviam `false`.
 - `--access-log` (env `ACCESS_LOG`, default `false`) — liga/desliga o
   access log dos servidores HTTP (SPA/API e métricas); o deployment
   instalado roda com `ACCESS_LOG=true`.
@@ -401,4 +417,9 @@
   vez do get cluster-wide de secrets), métricas sem o label `last_scan`
   (gauge `artifactor_image_last_scan_timestamp_seconds` + rules com
   `humanizeTimestamp` no description), CVEs suprimidas por VEX fora de
-  `artifactor_image_cve` (gauge `artifactor_image_cve_vex_suppressed`).)
+  `artifactor_image_cve` (gauge `artifactor_image_cve_vex_suppressed`),
+  contagem de CVEs por severidade/fix com detail opcional
+  (`artifactor_image_vulnerabilities` + `--metrics-cve-detail`, default
+  false no deployment/chart) e PrometheusRules do chart configuráveis
+  (`prometheusRule.severities`, `fixableOnly`, `namespaceSelector`,
+  `excludeNamespaces`, `for`) sobre a contagem.)

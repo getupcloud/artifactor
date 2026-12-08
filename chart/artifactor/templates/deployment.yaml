@@ -73,6 +73,10 @@ spec:
             # (SPA/API and metrics); local runs default to off (--access-log)
             - name: ACCESS_LOG
               value: {{ .Values.accessLog | quote }}
+            # export only the aggregated CVE counts in /metrics (the
+            # per-CVE series scale with CVEs x workloads)
+            - name: METRICS_CVE_DETAIL
+              value: {{ .Values.metrics.cveDetail | quote }}
             {{- if .Values.dbCaCert }}
             # path to a PEM CA certificate for the grype DB download server
             - name: DB_CA_CERT

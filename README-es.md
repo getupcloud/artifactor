@@ -137,19 +137,20 @@ Métricas (formato text exposition, sin dependencias externas):
 | Métrica | Descripción |
 |---|---|
 | `artifactor_image_status{image,tag,status,namespace,kind,object}` | una serie por imagen **por instancia de workload**: estado `queued`/`scanning`/`scanned`/`error`, la imagen sin tag/digest, el workload (namespace, tipo y nombre del objeto) |
-| `artifactor_image_cve{image,tag,cve,severity,namespace,kind,object}` | una serie por CVE **por instancia de workload** (deduplicada cuando la misma CVE afecta a varios paquetes de la imagen; prevalece la mayor severidad): CVE + severidad (`critical`/`high`/`medium`/`low`/`negligible`/`unknown`) |
+| `artifactor_image_vulnerabilities{image,tag,namespace,kind,object,severity,fixed}` | recuento de **CVEs distintos por instancia de workload**, agrupados por severidad (`critical`/`high`/`medium`/`low`/`negligible`/`unknown`) y por arreglo conocido (`fixed="true"` cuando al menos un match de la CVE tiene fix). Mismas reglas que `artifactor_image_cve`: deduplicación por CVE id (prevalece la mayor severidad) y CVEs suprimidos por VEX excluidos — cardinalidad baja, suficiente para dashboards y alertas |
+| `artifactor_image_cve{image,tag,cve,severity,namespace,kind,object}` | una serie por CVE **por instancia de workload** (deduplicada cuando la misma CVE afecta a varios paquetes de la imagen; prevalece la mayor severidad): CVE + severidad. **Opcional** — se exporta solo con `--metrics-cve-detail` activado (por defecto `true` en el CLI; el deployment instalado y el Helm chart lo envían en `false`) |
 | `artifactor_image_last_scan_timestamp_seconds{image,tag}` | una serie por imagen **escaneada** (omitida si nunca se escaneó): hora del último escaneo con éxito en segundos Unix (el tiempo es un valor, no un label, así los reescaneos no recrean las demás series) |
 
 Para integrarse con el Prometheus Operator, `artifactor install --service-monitor` aplica, además del ServiceMonitor (scrape del puerto `metrics` cada 60s), una PrometheusRule con alertas de CVE:
 
-- **ArtifactorImageCriticalCVEs** y **ArtifactorImageHighCVEs**: se disparan cuando una imagen tiene CVEs `critical` o `high` (persistencia de 5m), enrutadas con la etiqueta `severity` y anotadas con el workload, el namespace, el recuento de CVEs y el último escaneo.
+- **ArtifactorImageCriticalCVEs** y **ArtifactorImageHighCVEs**: se disparan cuando una imagen tiene CVEs `critical` o `high` (persistencia de 5m), enrutadas con la etiqueta `severity` y anotadas con el workload, el namespace, el recuento de CVEs y el último escaneo. Las rules cuentan sobre `artifactor_image_vulnerabilities`. En el Helm chart las alertas son configurables: `prometheusRule.severities` (una rule por severidad, por defecto `[critical, high]`), `prometheusRule.fixableOnly` (solo CVEs con arreglo conocido), `prometheusRule.namespaceSelector`/`prometheusRule.excludeNamespaces` (regexps de namespace) y `prometheusRule.for` (por defecto `5m`).
 
 ## VEX (Vulnerability Exploitability eXchange)
 
 Artifactor acepta **documentos VEX** (**OpenVEX** o **CSAF**) que marcan CVEs como `not_affected` o `fixed`, reduciendo el ruido de alertas/triaje para CVEs que no aplican a una imagen (componente no usado, versión no explotable, etc.).
 
 - **CLI**: `--vex <fichero|dir>` (repetible; env `VEX`, separada por comas) carga documentos en el arranque — un directorio aporta todos sus ficheros directos (no recursivo); una ruta inexistente o un formato no soportado falla en el arranque. Se rechaza junto con `--in-cluster` (los ficheros son locales). Los CVEs ignorados siguen apareciendo en la SPA, marcados con un **badge VEX** y el nombre del fichero que los ignoró; el checkbox "**Hide VEX excluded**" los oculta (también aplica al CSV y al snapshot exportado).
-- **Métricas**: los CVEs suprimidos por VEX quedan **excluidos de `artifactor_image_cve`**, por lo que no disparan las alertas de CVE; siguen visibles en el gauge `artifactor_image_cve_vex_suppressed{image,tag,cve,vex_status}`.
+- **Métricas**: los CVEs suprimidos por VEX quedan **excluidos de `artifactor_image_cve`** (y de los recuentos `artifactor_image_vulnerabilities`), por lo que no disparan las alertas de CVE; siguen visibles en el gauge `artifactor_image_cve_vex_suppressed{image,tag,cve,vex_status}` (también opcional, junto a `--metrics-cve-detail`).
 - **UI**: los botones **+ Add VEX** y **VEX files** (cluster bar) suben documentos OpenVEX/CSAF (≤ 1 MiB) **sin reiniciar**: al añadir/eliminar, los matches de CVE ya calculados se reprocesan al momento — sin reescaneo, sin reconstruir el SBOM, sin pull de imagen. El diálogo "VEX files" lista los documentos con resumen y permite seleccionar, copiar (Ctrl+C), descargar y eliminar cada uno — los documentos `--vex` del arranque también aparecen en el diálogo (copiar/descargar), pero no pueden eliminarse desde la UI. Los ficheros subidos permanecen **solo en memoria** (+ un fichero temporal para el procesador de grype) — la API nunca devuelve su contenido, salvo en la descarga explícita.
 
 ## Variables / flags
@@ -158,6 +159,7 @@ Artifactor acepta **documentos VEX** (**OpenVEX** o **CSAF**) que marcan CVEs co
 |---|---|---|---|
 | `--port` | `PORT` | `8080` | puerto HTTP |
 | `--metrics-listen <[ip][:puerto]>` | `METRICS_LISTEN` | `0.0.0.0:9090` | dirección de escucha (IP y/o puerto, ambos opcionales) del endpoint Prometheus `GET /metrics` |
+| `--metrics-cve-detail` | `METRICS_CVE_DETAIL` | `true` | exporta también las series por CVE `artifactor_image_cve` y `artifactor_image_cve_vex_suppressed` (además de los recuentos agregados `artifactor_image_vulnerabilities`); desactívalo para reducir la cardinalidad — dashboards y alertas solo necesitan los recuentos. El deployment instalado y el Helm chart lo envían en `false` |
 | `--access-log` | `ACCESS_LOG` | `false` | registra una línea por petición HTTP en los servidores SPA/API y de métricas (`GET /healthz` se omite); el deployment instalado se ejecuta con `ACCESS_LOG=true` |
 | `--namespace` | `NAMESPACE` | (todos) | restringe el escaneo a una **lista de namespaces separados por comas** (`--namespace a,b`); vacío = todos |
 | `--label-selector <sel>` | `LABEL_SELECTOR` | (todos) | restringe el descubrimiento a los pods que coinciden con este **label selector de Kubernetes** (p. ej. `app=web,tier in (frontend,api)`); vacío = todos los pods |

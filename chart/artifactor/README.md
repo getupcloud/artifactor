@@ -46,7 +46,13 @@ kubectl port-forward -n artifactor svc/artifactor 8080:8080
 | `imagePullSecret.create` / `.dockerconfigjson` | `false` / `""` | dockerconfigjson Secret (plain JSON; base64-encoded by the chart) |
 | `openshift.enabled` | `false` | OpenShift SCC + RBAC (requires cluster-admin) |
 | `serviceMonitor.enabled` / `.interval` | `false` / `60s` | Prometheus Operator ServiceMonitor |
-| `prometheusRule.enabled` | `false` | PrometheusRule with high/critical CVE alerts |
+| `metrics.cveDetail` | `false` | also export the per-CVE series (`artifactor_image_cve` and `artifactor_image_cve_vex_suppressed`) in `/metrics`; off by default — alerts and dashboards only need the aggregated `artifactor_image_vulnerabilities` counts, which have much lower cardinality |
+| `prometheusRule.enabled` | `false` | PrometheusRule with CVE alerts (one rule per severity) |
+| `prometheusRule.severities` | `[critical, high]` | severities the alerts cover (one rule each) |
+| `prometheusRule.fixableOnly` | `false` | restrict the alerts to CVEs with a known fix (`fixed="true"`) |
+| `prometheusRule.namespaceSelector` | `""` | regexp matched against the workload namespace: only matching namespaces are included in the alerts (empty = all) |
+| `prometheusRule.excludeNamespaces` | `""` | regexp of namespaces excluded from the alerts (empty = none) |
+| `prometheusRule.for` | `5m` | how long the condition must hold before the alert fires |
 | `nameOverride` / `fullnameOverride` | `""` | override generated resource names |
 
 ## Storage sizing

@@ -243,9 +243,9 @@ func TestRenderManifestsServiceMonitor(t *testing.T) {
 		"name: artifactor-cves",
 		"namespace: team-a",
 		"alert: ArtifactorImageCriticalCVEs",
-		`artifactor_image_cve{severity="critical"}`,
+		`artifactor_image_vulnerabilities{severity="critical"}`,
 		"alert: ArtifactorImageHighCVEs",
-		`artifactor_image_cve{severity="high"}`,
+		`artifactor_image_vulnerabilities{severity="high"}`,
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("prometheusrule manifest missing %q", want)

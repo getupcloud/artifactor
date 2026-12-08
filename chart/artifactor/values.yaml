@@ -60,6 +60,14 @@ awsEc2MetadataDisabled: true
 dbDir: /data/db
 historyDir: /data/history
 
+metrics:
+  # -- Export the per-CVE series (artifactor_image_cve and
+  # artifactor_image_cve_vex_suppressed) in addition to the aggregated
+  # artifactor_image_vulnerabilities counts. Disabled by default: the
+  # ServiceMonitor alerts and dashboards only need the counts, and the
+  # per-CVE series scale with CVEs x workloads.
+  cveDetail: false
+
 resources:
   requests:
     cpu: 100m
@@ -139,6 +147,20 @@ serviceMonitor:
   interval: 60s
 
 prometheusRule:
-  # -- Create the PrometheusRule with alerts on images with high/critical
-  # CVEs (requires the monitoring.coreos.com CRDs).
+  # -- Create the PrometheusRule with alerts on the CVE counts (requires
+  # the monitoring.coreos.com CRDs). One rule is rendered per severity.
   enabled: false
+  # -- Severities the alerts cover (one rule each).
+  severities:
+    - critical
+    - high
+  # -- Restrict the alerts to CVEs with a known fix (fixed="true").
+  # Default false = alert on every CVE of the configured severities.
+  fixableOnly: false
+  # -- Regexp matched against the workload namespace: only namespaces
+  # matching it are included in the alerts (empty = all namespaces).
+  namespaceSelector: ""
+  # -- Regexp of namespaces excluded from the alerts (empty = none).
+  excludeNamespaces: ""
+  # -- How long the condition must hold before the alert fires.
+  for: 5m

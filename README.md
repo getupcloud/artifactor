@@ -137,19 +137,20 @@ Metrics (text exposition format, no external dependencies):
 | Metric | Description |
 |---|---|
 | `artifactor_image_status{image,tag,status,namespace,kind,object}` | one series per image **per workload instance**: `queued`/`scanning`/`scanned`/`error` status, the image without tag/digest, the workload (namespace, object kind and name) |
-| `artifactor_image_cve{image,tag,cve,severity,namespace,kind,object}` | one series per CVE **per workload instance** (deduplicated when the same CVE matches several packages of the image; the highest severity wins): CVE + severity (`critical`/`high`/`medium`/`low`/`negligible`/`unknown`) |
+| `artifactor_image_vulnerabilities{image,tag,namespace,kind,object,severity,fixed}` | count of **distinct CVEs per workload instance**, bucketed by severity (`critical`/`high`/`medium`/`low`/`negligible`/`unknown`) and fixability (`fixed="true"` when at least one match of the CVE has a known fix). Same rules as `artifactor_image_cve`: deduplicated per CVE ID (highest severity wins) and VEX-suppressed CVEs excluded — low cardinality, enough for dashboards and alerts |
+| `artifactor_image_cve{image,tag,cve,severity,namespace,kind,object}` | one series per CVE **per workload instance** (deduplicated when the same CVE matches several packages of the image; the highest severity wins): CVE + severity. **Optional** — exported only when `--metrics-cve-detail` is on (default `true` on the CLI; the installed deployment and the Helm chart ship with it off) |
 | `artifactor_image_last_scan_timestamp_seconds{image,tag}` | one series per **scanned** image (omitted when never scanned): last successful scan time in Unix seconds (the scan time is a value, not a label, so rescans do not recreate the other series) |
 
 To integrate with the Prometheus Operator, `artifactor install --service-monitor` applies, besides the ServiceMonitor (scraping the `metrics` port every 60s), a PrometheusRule with CVE alerts:
 
-- **ArtifactorImageCriticalCVEs** and **ArtifactorImageHighCVEs**: fire when an image has `critical` or `high` CVEs (5m duration), routed with a `severity` label and annotated with the workload, namespace, CVE count and last scan time.
+- **ArtifactorImageCriticalCVEs** and **ArtifactorImageHighCVEs**: fire when an image has `critical` or `high` CVEs (5m duration), routed with a `severity` label and annotated with the workload, namespace, CVE count and last scan time. The rules count on `artifactor_image_vulnerabilities`. The Helm chart also configures the alerts: `prometheusRule.severities` (one rule per severity, default `[critical, high]`), `prometheusRule.fixableOnly` (only CVEs with a known fix), `prometheusRule.namespaceSelector`/`prometheusRule.excludeNamespaces` (namespace regexps) and `prometheusRule.for` (default `5m`).
 
 ## VEX (Vulnerability Exploitability eXchange)
 
 Artifactor accepts **VEX documents** (**OpenVEX** or **CSAF**) that mark CVEs as `not_affected` or `fixed`, reducing alert/triage noise for CVEs that don't apply to an image (component not used, version not exploitable, etc.).
 
 - **CLI**: `--vex <file|dir>` (repeatable; env `VEX`, comma-separated) loads documents at startup — a directory contributes all its direct files (non-recursive); a missing path or unsupported format fails at startup. Rejected together with `--in-cluster` (the files are local). Ignored CVEs are still listed in the SPA, marked with a **VEX badge** and the name of the file that ignored them; the "**Hide VEX excluded**" checkbox hides them (also applies to the CSV and the exported snapshot).
-- **Metrics**: CVEs suppressed by VEX are **excluded from `artifactor_image_cve`**, so they do not fire the CVE alerts; they remain visible in the `artifactor_image_cve_vex_suppressed{image,tag,cve,vex_status}` gauge.
+- **Metrics**: CVEs suppressed by VEX are **excluded from `artifactor_image_cve`** (and from the `artifactor_image_vulnerabilities` counts), so they do not fire the CVE alerts; they remain visible in the `artifactor_image_cve_vex_suppressed{image,tag,cve,vex_status}` gauge (also optional, tied to `--metrics-cve-detail`).
 - **UI**: the **+ Add VEX** and **VEX files** buttons (cluster bar) upload OpenVEX/CSAF documents (≤ 1 MiB) **without restarting**: on add/remove, the already-computed CVE matches are reprocessed in place — no rescan, no SBOM rebuild, no image pull. The "VEX files" dialog lists the documents with a summary and lets you select, copy (Ctrl+C), download and remove each one — startup `--vex` documents appear in the dialog too (copy/download), but cannot be removed from the UI. Uploaded files are kept **in memory only** (plus a temp file for the grype processor) — the API never returns their content except on an explicit download.
 
 ## Variables / flags
@@ -158,6 +159,7 @@ Artifactor accepts **VEX documents** (**OpenVEX** or **CSAF**) that mark CVEs as
 |---|---|---|---|
 | `--port` | `PORT` | `8080` | HTTP port |
 | `--metrics-listen <[ip][:port]>` | `METRICS_LISTEN` | `0.0.0.0:9090` | listen address (IP and/or port, both optional) of the Prometheus `GET /metrics` endpoint |
+| `--metrics-cve-detail` | `METRICS_CVE_DETAIL` | `true` | also exports the per-CVE series `artifactor_image_cve` and `artifactor_image_cve_vex_suppressed` (besides the aggregated `artifactor_image_vulnerabilities` counts); disable to cut cardinality — dashboards and alerts only need the counts. The installed deployment and the Helm chart ship with `false` |
 | `--access-log` | `ACCESS_LOG` | `false` | logs one line per HTTP request on the SPA/API and metrics servers (`GET /healthz` is skipped); the installed deployment runs with `ACCESS_LOG=true` |
 | `--namespace` | `NAMESPACE` | (all) | restricts the scan to a **comma-separated namespace list** (`--namespace a,b`); empty = all |
 | `--label-selector <sel>` | `LABEL_SELECTOR` | (all) | restricts the discovery to the pods matching this **Kubernetes label selector** (e.g. `app=web,tier in (frontend,api)`); empty = all pods |

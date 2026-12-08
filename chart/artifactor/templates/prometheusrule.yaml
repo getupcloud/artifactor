@@ -10,28 +10,18 @@ spec:
   groups:
     - name: artifactor.cves
       rules:
-        - alert: ArtifactorImageCriticalCVEs
-          expr: sum by (image, tag, namespace, kind, object) (artifactor_image_cve{severity="critical"}) > 0
-          for: 5m
+        {{- range .Values.prometheusRule.severities }}
+        - alert: ArtifactorImage{{ . | title }}CVEs
+          expr: sum by (image, tag, namespace, kind, object) (artifactor_image_vulnerabilities{severity="{{ . }}"{{- if $.Values.prometheusRule.fixableOnly }},fixed="true"{{- end }}{{- if $.Values.prometheusRule.namespaceSelector }},namespace=~"{{ $.Values.prometheusRule.namespaceSelector }}"{{- end }}{{- if $.Values.prometheusRule.excludeNamespaces }},namespace!~"{{ $.Values.prometheusRule.excludeNamespaces }}"{{- end }}}) > 0
+          for: {{ $.Values.prometheusRule.for }}
           labels:
-            severity: critical
+            severity: {{ . }}
           annotations:
-            summary: {{ `Critical CVE(s) in container image {{ $labels.image }}:{{ $labels.tag }}` }}
+            summary: {{ `CVE(s) with severity {{ $labels.severity }} in container image {{ $labels.image }}:{{ $labels.tag }}` }}
             description: >-
               {{ `Image {{ $labels.image }}:{{ $labels.tag }} running as
               {{ $labels.kind }}/{{ $labels.object }} in namespace
-              {{ $labels.namespace }} has {{ $value }} critical CVE(s).
+              {{ $labels.namespace }} has {{ $value }} {{ $labels.severity }} CVE(s).
               Last scan: {{ with query (printf "artifactor_image_last_scan_timestamp_seconds{image=\"%s\",tag=\"%s\"}" $labels.image $labels.tag) }}{{ with index . 0 }}{{ . | value | humanizeTimestamp }}{{ end }}{{ end }}.` }}
-        - alert: ArtifactorImageHighCVEs
-          expr: sum by (image, tag, namespace, kind, object) (artifactor_image_cve{severity="high"}) > 0
-          for: 5m
-          labels:
-            severity: high
-          annotations:
-            summary: {{ `High CVE(s) in container image {{ $labels.image }}:{{ $labels.tag }}` }}
-            description: >-
-              {{ `Image {{ $labels.image }}:{{ $labels.tag }} running as
-              {{ $labels.kind }}/{{ $labels.object }} in namespace
-              {{ $labels.namespace }} has {{ $value }} high CVE(s).
-              Last scan: {{ with query (printf "artifactor_image_last_scan_timestamp_seconds{image=\"%s\",tag=\"%s\"}" $labels.image $labels.tag) }}{{ with index . 0 }}{{ . | value | humanizeTimestamp }}{{ end }}{{ end }}.` }}
+        {{- end }}
 {{- end }}

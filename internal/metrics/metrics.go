@@ -122,13 +122,18 @@ func splitImageRef(ref string) (name, tag string) {
 // Handler serves the Prometheus metrics of the scan store.
 type Handler struct {
 	store *scanner.Store
+	// cveDetail enables the per-CVE series (artifactor_image_cve and
+	// artifactor_image_cve_vex_suppressed). When disabled, only the
+	// aggregated artifactor_image_vulnerabilities counts are rendered —
+	// enough for dashboards and alerts, at a much lower cardinality.
+	cveDetail bool
 }
 
 // New returns a metrics handler that renders the current state of the store
 // on every scrape (no cache: the exposition always reflects the store as it
 // is at request time).
-func New(store *scanner.Store) *Handler {
-	return &Handler{store: store}
+func New(store *scanner.Store, cveDetail bool) *Handler {
+	return &Handler{store: store, cveDetail: cveDetail}
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -158,13 +163,14 @@ type label struct {
 // series per scanned image; omitted when never scanned). Series are sorted
 // for a deterministic output.
 func (h *Handler) render() []byte {
-	var statusLines, cveLines, vexSuppressedLines, lastScanLines []string
+	var statusLines, vulnLines, cveLines, vexSuppressedLines, lastScanLines []string
 	for _, res := range h.store.Snapshot("") {
 		name, tag := splitImageRef(res.Image)
 		// CVEs suppressed by a VEX document (not_affected/fixed) do not
 		// count for the alerts: they are rendered in the separate
 		// artifactor_image_cve_vex_suppressed gauge instead.
 		suppressed, cves := splitVexSuppressed(res.Cves)
+		counts := vulnerabilityCounts(cves)
 		// one series per workload instance; images without instances
 		// (--from-sbom) still get a series with empty object labels
 		insts := res.Instances
@@ -181,25 +187,40 @@ func (h *Handler) render() []byte {
 				{"kind", kind},
 				{"object", object},
 			}))
-			for _, c := range cves {
-				cveLines = append(cveLines, formatSample("artifactor_image_cve", []label{
+			for _, c := range counts {
+				vulnLines = append(vulnLines, formatSampleValue("artifactor_image_vulnerabilities", []label{
 					{"image", name},
 					{"tag", tag},
-					{"cve", c.ID},
-					{"severity", c.Severity},
 					{"namespace", inst.Namespace},
 					{"kind", kind},
 					{"object", object},
-				}))
+					{"severity", c.severity},
+					{"fixed", c.fixed},
+				}, strconv.Itoa(c.count)))
+			}
+			if h.cveDetail {
+				for _, c := range cves {
+					cveLines = append(cveLines, formatSample("artifactor_image_cve", []label{
+						{"image", name},
+						{"tag", tag},
+						{"cve", c.ID},
+						{"severity", c.Severity},
+						{"namespace", inst.Namespace},
+						{"kind", kind},
+						{"object", object},
+					}))
+				}
 			}
 		}
-		for _, c := range suppressed {
-			vexSuppressedLines = append(vexSuppressedLines, formatSample("artifactor_image_cve_vex_suppressed", []label{
-				{"image", name},
-				{"tag", tag},
-				{"cve", c.ID},
-				{"vex_status", c.VexStatus},
-			}))
+		if h.cveDetail {
+			for _, c := range suppressed {
+				vexSuppressedLines = append(vexSuppressedLines, formatSample("artifactor_image_cve_vex_suppressed", []label{
+					{"image", name},
+					{"tag", tag},
+					{"cve", c.ID},
+					{"vex_status", c.VexStatus},
+				}))
+			}
 		}
 		if res.ScannedAt != nil {
 			lastScanLines = append(lastScanLines, formatSampleValue("artifactor_image_last_scan_timestamp_seconds", []label{
@@ -209,6 +230,7 @@ func (h *Handler) render() []byte {
 		}
 	}
 	sort.Strings(statusLines)
+	sort.Strings(vulnLines)
 	sort.Strings(cveLines)
 	sort.Strings(vexSuppressedLines)
 	sort.Strings(lastScanLines)
@@ -220,17 +242,25 @@ func (h *Handler) render() []byte {
 		buf.WriteString(line)
 		buf.WriteByte('\n')
 	}
-	buf.WriteString("# HELP artifactor_image_cve CVE found in a scanned container image, per workload instance running it (1 = present).\n")
-	buf.WriteString("# TYPE artifactor_image_cve gauge\n")
-	for _, line := range cveLines {
+	buf.WriteString("# HELP artifactor_image_vulnerabilities Count of distinct CVEs of a scanned container image, per workload instance, bucketed by severity and whether a known fix exists (fixed=\"true\"/\"false\"). VEX-suppressed CVEs are excluded.\n")
+	buf.WriteString("# TYPE artifactor_image_vulnerabilities gauge\n")
+	for _, line := range vulnLines {
 		buf.WriteString(line)
 		buf.WriteByte('\n')
 	}
-	buf.WriteString("# HELP artifactor_image_cve_vex_suppressed CVE of a scanned container image suppressed by a VEX document (not_affected or fixed; 1 = present). These do not appear in artifactor_image_cve, so they do not fire alerts.\n")
-	buf.WriteString("# TYPE artifactor_image_cve_vex_suppressed gauge\n")
-	for _, line := range vexSuppressedLines {
-		buf.WriteString(line)
-		buf.WriteByte('\n')
+	if h.cveDetail {
+		buf.WriteString("# HELP artifactor_image_cve CVE found in a scanned container image, per workload instance running it (1 = present).\n")
+		buf.WriteString("# TYPE artifactor_image_cve gauge\n")
+		for _, line := range cveLines {
+			buf.WriteString(line)
+			buf.WriteByte('\n')
+		}
+		buf.WriteString("# HELP artifactor_image_cve_vex_suppressed CVE of a scanned container image suppressed by a VEX document (not_affected or fixed; 1 = present). These do not appear in artifactor_image_cve, so they do not fire alerts.\n")
+		buf.WriteString("# TYPE artifactor_image_cve_vex_suppressed gauge\n")
+		for _, line := range vexSuppressedLines {
+			buf.WriteString(line)
+			buf.WriteByte('\n')
+		}
 	}
 	buf.WriteString("# HELP artifactor_image_last_scan_timestamp_seconds Last successful scan time of each scanned container image, in Unix seconds (no series = never scanned).\n")
 	buf.WriteString("# TYPE artifactor_image_last_scan_timestamp_seconds gauge\n")
@@ -239,6 +269,58 @@ func (h *Handler) render() []byte {
 		buf.WriteByte('\n')
 	}
 	return buf.Bytes()
+}
+
+// vulnCount is one severity/fixed bucket of the artifactor_image_vulnerabilities
+// metric.
+type vulnCount struct {
+	severity string
+	fixed    string
+	count    int
+}
+
+// vulnerabilityCounts aggregates the CVE matches of an image into distinct
+// CVE counts bucketed by severity and fixability. Per CVE ID the highest
+// severity wins (as in the API/UI), and fixed is "true" when ANY match of
+// the CVE has a known fix (a fix in one package is actionable even when the
+// kept match has none). Matches suppressed by a VEX document are excluded,
+// exactly like in artifactor_image_cve.
+func vulnerabilityCounts(cves []scanner.CVE) []vulnCount {
+	type keptCVE struct {
+		severity string
+		fixed    bool
+	}
+	byID := make(map[string]keptCVE, len(cves))
+	for _, c := range cves {
+		if c.VexStatus != "" {
+			continue
+		}
+		entry := byID[c.ID]
+		if entry.severity == "" || severityRank(c.Severity) < severityRank(entry.severity) {
+			entry.severity = c.Severity
+		}
+		entry.fixed = entry.fixed || len(c.FixedIn) > 0
+		byID[c.ID] = entry
+	}
+	buckets := map[[2]string]int{}
+	for _, entry := range byID {
+		fixed := "false"
+		if entry.fixed {
+			fixed = "true"
+		}
+		buckets[[2]string{entry.severity, fixed}]++
+	}
+	out := make([]vulnCount, 0, len(buckets))
+	for key, count := range buckets {
+		out = append(out, vulnCount{severity: key[0], fixed: key[1], count: count})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].severity != out[j].severity {
+			return severityRank(out[i].severity) < severityRank(out[j].severity)
+		}
+		return out[i].fixed < out[j].fixed
+	})
+	return out
 }
 
 // splitVexSuppressed partitions the CVE matches of an image into

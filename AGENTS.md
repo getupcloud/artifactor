@@ -147,8 +147,8 @@
 
 ## 3. Decisões de arquitetura (resumo)
 
-- syft + grype como bibliotecas embutidas; versões pinadas: grype v0.121.0
-  (syft v1.55.0, stereoscope v0.3.4, clio v0.1.1), client-go v0.37.1;
+- syft + grype como bibliotecas embutidas; versões pinadas: grype v0.122.1
+  (syft v1.57.2, stereoscope v0.4.2, clio v0.1.2), client-go v0.37.3;
   Go ≥ 1.26.8 (usa `os.OpenRoot`). → `docs/adr/0001`
 - Banco grype v6 via curator + flag `--grype-db-direct-download`. → `docs/adr/0002`
 - Fail-fast quando o banco está indisponível e o download falha. → `docs/adr/0003`
@@ -298,12 +298,14 @@
 
 ## 6. Banco de vulnerabilidades do grype — conhecimento crítico
 
-- A distribuição da anchore agora serve um único arquivo `.tar.zst`
-  multi-plataforma (`latest.json` com schemaVersion/path/checksum) que o
-  downloader da lib grype v0.121.0 (só xz) **NÃO suporta** — downloads novos
-  devem usar `--grype-db-direct-download` (net/http puro; honra
-  `--insecure-skip-tls` e `--db-ca-cert`; verifica sha256; extrai zstd+tar;
-  hidrata; grava `import.json`; rename atômico para `<db-dir>/6`).
+- A distribuição da anchore serve um único arquivo `.tar.zst`
+  multi-plataforma (`latest.json` com schemaVersion/path/checksum). O
+  downloader da lib grype v0.121.0 (só xz) não suportava esse formato; o
+  grype v0.122.1 já extrai `.tar.zst` (mholt/archives). O
+  `--grype-db-direct-download` continua disponível como alternativa
+  (net/http puro; honra `--insecure-skip-tls` e `--db-ca-cert`; verifica
+  sha256; extrai zstd+tar; hidrata; grava `import.json`; rename atômico
+  para `<db-dir>/6`).
 - O primeiro download é grande (~3GB hidratado); o init roda em goroutine de
   fundo para o HTTP subir logo.
 - Updates automáticos (init e `--db-refresh-interval`) são throttled por uma

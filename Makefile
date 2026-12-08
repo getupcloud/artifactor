@@ -31,7 +31,7 @@ endif
 
 SHELL := /bin/bash
 .ONESHELL:
-.PHONY: help build test vet fmt run export bump docker-build docker-push deploy undeploy port-forward logs tidy clean build-session start-session
+.PHONY: help build test vet fmt run export bump docker-build docker-push deploy undeploy port-forward logs tidy update-deps clean build-session start-session
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-16s %s\n", $$1, $$2}'
@@ -104,6 +104,10 @@ logs: ## Follow the scanner pod logs
 	$(KUBECTL) logs -n $(NAMESPACE) -l app=artifactor -f
 
 tidy: ## Tidy the Go module
+	go mod tidy
+
+update-deps: ## Update all Go module dependencies to their latest versions
+	go get -u ./...
 	go mod tidy
 
 clean: ## Remove local build artifacts

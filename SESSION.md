@@ -12,6 +12,8 @@
 >   Spec Kit)
 > - **README.md** — documentação para humanos
 
+Após cada prompt finalizada, mostre o consumo de memoria atual do container
+
 ## Como usar
 
 1. `make build-session` (opcional — container dev com usuário do host) e

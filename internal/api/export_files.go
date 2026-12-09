@@ -129,7 +129,11 @@ func (s *Server) ExportCVEsCSV(path string) error {
 		return err
 	}
 	defer f.Close()
-	return writeCVEsCSV(f, s.filteredCVEs(url.Values{}))
+	rows, err := s.filteredCVEs(url.Values{})
+	if err != nil {
+		return err
+	}
+	return writeCVEsCSV(f, rows)
 }
 
 // ExportSBOMs writes one syft-json SBOM file per scanned image into dir.

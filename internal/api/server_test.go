@@ -45,8 +45,10 @@ func testServer(t *testing.T) (*Server, *scanner.Store) {
 				Locations: []scanner.CVEArtifactLocation{
 					{Path: "/usr/lib/x86_64-linux-gnu/libssl.so.3", Kind: "package"},
 					{Path: "/usr/lib/x86_64-linux-gnu/libcrypto.so.3", Kind: "package"},
-				}},
-			{ID: "CVE-2024-0002", Severity: "medium", PackageName: "nginx", PackageVersion: "1.25.3", PackageType: "deb"},
+				},
+				KEV: true, EPSS: 0.9, EPSSPercentile: 0.95},
+			{ID: "CVE-2024-0002", Severity: "medium", PackageName: "nginx", PackageVersion: "1.25.3", PackageType: "deb",
+				EPSS: 0.1},
 		},
 		SBOM: []byte(`{"artifacts":[{"name":"nginx"}]}`),
 	})
@@ -58,7 +60,8 @@ func testServer(t *testing.T) (*Server, *scanner.Store) {
 		Instances: []k8s.Instance{{Namespace: "default", Controller: "statefulset/busybox"}},
 		Artifacts: []scanner.Artifact{{Name: "busybox", Version: "1.36.1", Type: "apk"}},
 		Cves: []scanner.CVE{
-			{ID: "CVE-2023-9999", Severity: "high", PackageName: "busybox", PackageVersion: "1.36.1", PackageType: "apk"},
+			{ID: "CVE-2023-9999", Severity: "high", PackageName: "busybox", PackageVersion: "1.36.1", PackageType: "apk",
+				EPSS: 0.4},
 			// same CVE also present in nginx:1.25 to exercise the image list
 			{ID: "CVE-2024-0002", Severity: "medium", PackageName: "busybox", PackageVersion: "1.36.1", PackageType: "apk"},
 		},
@@ -268,6 +271,92 @@ func TestCVEExcludeVexFilter(t *testing.T) {
 	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/cves.csv?exclude-vex=1", nil))
 	if strings.Contains(rec.Body.String(), "CVE-2026-0001") {
 		t.Errorf("csv with exclude-vex=1 still contains the vex-ignored CVE:\n%s", rec.Body.String())
+	}
+}
+
+func TestCVEKevEpssFilters(t *testing.T) {
+	srv, _ := testServer(t)
+	h := srv.Handler()
+
+	// kev=1 keeps only the CVE flagged in CISA's KEV catalog
+	rows := getJSON(t, h, "/api/cves?kev=1")
+	if len(rows) != 1 || rows[0]["id"] != "CVE-2024-0001" {
+		t.Fatalf("kev=1 rows = %v, want only CVE-2024-0001", rows)
+	}
+	if rows[0]["kev"] != true {
+		t.Errorf("kev field = %v, want true", rows[0]["kev"])
+	}
+
+	// epssMin keeps rows whose EPSS is at least the threshold (0 = unknown
+	// is excluded by any positive threshold)
+	rows = getJSON(t, h, "/api/cves?epssMin=0.5")
+	if len(rows) != 1 || rows[0]["id"] != "CVE-2024-0001" {
+		t.Fatalf("epssMin=0.5 rows = %v, want only CVE-2024-0001", rows)
+	}
+	if rows[0]["epss"] != 0.9 {
+		t.Errorf("epss field = %v, want 0.9", rows[0]["epss"])
+	}
+	rows = getJSON(t, h, "/api/cves?epssMin=0.05")
+	if len(rows) != 3 {
+		t.Fatalf("epssMin=0.05 rows = %d, want 3 (drops the unknown-EPSS row)", len(rows))
+	}
+
+	// combined: kev + epssMin
+	rows = getJSON(t, h, "/api/cves?kev=1&epssMin=0.5")
+	if len(rows) != 1 || rows[0]["id"] != "CVE-2024-0001" {
+		t.Fatalf("kev=1&epssMin=0.5 rows = %v", rows)
+	}
+
+	// invalid epssMin is rejected with 400
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/cves?epssMin=abc", nil))
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("epssMin=abc status = %d, want 400", rec.Code)
+	}
+}
+
+func TestCVEsPageEpssSort(t *testing.T) {
+	srv, _ := testServer(t)
+	h := srv.Handler()
+	page := func(path string) map[string]any {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s -> %d: %s", path, rec.Code, rec.Body.String())
+		}
+		var out map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatalf("GET %s: bad JSON: %v", path, err)
+		}
+		return out
+	}
+
+	// desc: highest EPSS first (CVE-2024-0001 = 0.9)
+	resp := page("/api/cves-page?sort=epss&dir=desc")
+	rows := resp["rows"].([]any)
+	if len(rows) == 0 || rows[0].(map[string]any)["id"] != "CVE-2024-0001" {
+		t.Fatalf("sort=epss desc rows = %v", rows)
+	}
+	// asc: lowest first (busybox CVE-2024-0002 = 0)
+	resp = page("/api/cves-page?sort=epss&dir=asc")
+	rows = resp["rows"].([]any)
+	if len(rows) == 0 || rows[0].(map[string]any)["id"] != "CVE-2024-0002" {
+		t.Fatalf("sort=epss asc rows = %v", rows)
+	}
+
+	// the CSV honors the filters and carries the KEV/EPSS columns
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/cves.csv?kev=1", nil))
+	body := rec.Body.String()
+	if !strings.Contains(body, ",KEV,EPSS") {
+		t.Errorf("csv header missing KEV/EPSS columns:\n%s", body)
+	}
+	if !strings.Contains(body, "true,0.900") {
+		t.Errorf("csv missing the KEV row values:\n%s", body)
+	}
+	if strings.Contains(body, "CVE-2024-0002") {
+		t.Errorf("csv with kev=1 contains a non-KEV row:\n%s", body)
 	}
 }
 

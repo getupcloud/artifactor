@@ -366,6 +366,17 @@ func (s *Server) cveRows() []cveOut {
 	return out
 }
 
+// compareFloats compares two float64 values (-1/0/1).
+func compareFloats(a, b float64) int {
+	if a < b {
+		return -1
+	}
+	if a > b {
+		return 1
+	}
+	return 0
+}
+
 // severityRank maps a severity to its display order (critical first);
 // unknown severities rank last.
 func severityRank(sev string) int {
@@ -390,7 +401,7 @@ func cveDefaultLess(a, b cveOut) bool {
 }
 
 // cveSortKeys are the sortable columns of the CVE table.
-var cveSortKeys = map[string]bool{"cve": true, "severity": true, "package": true, "version": true, "image": true, "matcher": true}
+var cveSortKeys = map[string]bool{"cve": true, "severity": true, "package": true, "version": true, "image": true, "matcher": true, "epss": true}
 
 // sortCVEsPage sorts the filtered rows by the given column ("asc" or
 // "desc"), breaking ties with the default deterministic order so pages
@@ -415,6 +426,8 @@ func sortCVEsPage(rows []cveOut, key, dir string) {
 			cmp = strings.Compare(a.Image, b.Image)
 		case "matcher":
 			cmp = strings.Compare(a.Matcher, b.Matcher)
+		case "epss":
+			cmp = compareFloats(a.EPSS, b.EPSS)
 		}
 		if cmp == 0 {
 			return cveDefaultLess(a, b)
@@ -435,7 +448,12 @@ func sortCVEsPage(rows []cveOut, key, dir string) {
 // CVEs ignored by a VEX document (vexStatus set). artifact is a
 // case-insensitive substring match against the syft artifact (package) name.
 func (s *Server) handleCVEs(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, s.filteredCVEs(r.URL.Query()))
+	rows, err := s.filteredCVEs(r.URL.Query())
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, rows)
 }
 
 // GET /api/cves-page?image=&artifact=&severity=&exclude=&id=&fixed=1&namespace=&exclude-vex=1&page=1&pageSize=100&sort=&dir=
@@ -468,7 +486,7 @@ func (s *Server) handleCVEsPage(w http.ResponseWriter, r *http.Request) {
 	}
 	sortKey := q.Get("sort")
 	if sortKey != "" && !cveSortKeys[sortKey] {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid sort column (cve, severity, package, version, image or matcher)"})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid sort column (cve, severity, package, version, image, matcher or epss)"})
 		return
 	}
 	dir := q.Get("dir")
@@ -479,7 +497,11 @@ func (s *Server) handleCVEsPage(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid dir (must be asc or desc)"})
 		return
 	}
-	rows := s.filteredCVEs(q)
+	rows, err := s.filteredCVEs(q)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
 	sortCVEsPage(rows, sortKey, dir)
 	total := len(rows)
 	lastPage := (total + pageSize - 1) / pageSize
@@ -503,7 +525,7 @@ func (s *Server) handleCVEsPage(w http.ResponseWriter, r *http.Request) {
 }
 
 // filteredCVEs applies the /api/cves query filters to all CVE rows.
-func (s *Server) filteredCVEs(q url.Values) []cveOut {
+func (s *Server) filteredCVEs(q url.Values) ([]cveOut, error) {
 	image := q.Get("image")
 	namespace := q.Get("namespace")
 	// multiple CVE IDs separated by spaces: a row matches when it contains
@@ -513,6 +535,15 @@ func (s *Server) filteredCVEs(q url.Values) []cveOut {
 	artifactFilter := scanner.PackageNameFilter(q.Get("artifact"))
 	fixedOnly := q.Get("fixed") == "1"
 	excludeVex := q.Get("exclude-vex") == "1"
+	kevOnly := q.Get("kev") == "1"
+	epssMin := 0.0
+	if v := q.Get("epssMin"); v != "" {
+		f, err := strconv.ParseFloat(v, 64)
+		if err != nil || f < 0 || f > 1 {
+			return nil, errors.New("invalid epssMin (must be a number between 0 and 1)")
+		}
+		epssMin = f
+	}
 
 	severities := map[string]struct{}{}
 	for _, sev := range strings.Split(q.Get("severity"), ",") {
@@ -554,19 +585,25 @@ func (s *Server) filteredCVEs(q url.Values) []cveOut {
 		if excludeVex && row.VexStatus != "" {
 			continue
 		}
+		if kevOnly && !row.KEV {
+			continue
+		}
+		if row.EPSS < epssMin {
+			continue
+		}
 		if namespace != "" && !rowRunsInNamespace(row, namespace) {
 			continue
 		}
 		out = append(out, row)
 	}
-	return out
+	return out, nil
 }
 
 // csvColumns are the columns of the CSV report.
 var csvColumns = []string{
 	"Image", "Namespace", "Controller", "CVE", "Severity", "Package",
 	"Version", "Type", "PURL", "Location", "Fixed In", "Matcher",
-	"Description", "Data Source",
+	"Description", "Data Source", "KEV", "EPSS",
 }
 
 // writeCVEsCSV writes the given CVE rows as CSV (RFC 4180) to w.
@@ -604,6 +641,8 @@ func writeCVEsCSV(w io.Writer, rows []cveOut) error {
 			row.Matcher,
 			row.Description,
 			row.DataSource,
+			strconv.FormatBool(row.KEV),
+			strconv.FormatFloat(row.EPSS, 'f', 3, 64),
 		}); err != nil {
 			return err
 		}
@@ -615,10 +654,15 @@ func writeCVEsCSV(w io.Writer, rows []cveOut) error {
 // GET /api/cves.csv exports the CVE report as CSV, honoring the same query
 // filters as /api/cves.
 func (s *Server) handleCVEsCSV(w http.ResponseWriter, r *http.Request) {
+	rows, err := s.filteredCVEs(r.URL.Query())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 	w.Header().Set("Content-Disposition", `attachment; filename="artifactor-cves.csv"`)
 	w.Header().Set("Cache-Control", "no-cache")
-	if err := writeCVEsCSV(w, s.filteredCVEs(r.URL.Query())); err != nil {
+	if err := writeCVEsCSV(w, rows); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 	}
 }

@@ -1,11 +1,17 @@
 # ConfigMap carrying the CA certificate that authenticates the grype
-# vulnerability DB download server. Included by
-# `artifactor install --db-ca-cert <path>` and mounted into the deployment.
+# vulnerability DB download server. Created only when dbCaCert is set;
+# mounted into the deployment at /etc/artifactor/ca.
 apiVersion: v1
 kind: ConfigMap
 metadata:
   name: artifactor-db-ca
   namespace: artifactor
+  labels:
+    helm.sh/chart: artifactor-0.7.1
+    app.kubernetes.io/name: artifactor
+    app.kubernetes.io/instance: artifactor
+    app.kubernetes.io/version: "0.7.1"
+    app.kubernetes.io/managed-by: Helm
 data:
   ca.crt: |
-__CA_BUNDLE__
+    __CA_BUNDLE__

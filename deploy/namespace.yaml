@@ -1,3 +1,6 @@
+# Namespace manifest. Only rendered when createNamespace is true (the
+# generated deploy/ manifests use it); regular helm installs create the
+# namespace with `helm install --create-namespace` instead.
 apiVersion: v1
 kind: Namespace
 metadata:

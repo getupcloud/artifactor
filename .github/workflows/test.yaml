@@ -42,3 +42,24 @@ jobs:
 
       - name: test
         run: make test
+
+  # deploy/ is generated from the Helm chart (single source of truth,
+  # docs/adr/0006): regenerate it and fail when the committed output is
+  # stale. The helm version is pinned — the template rendering may differ
+  # between versions.
+  manifests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: v3.19.4
+
+      - name: Regenerate deploy/ from the chart
+        run: make manifests
+
+      - name: Fail when deploy/ is stale
+        run: git diff --exit-code -- deploy/

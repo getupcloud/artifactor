@@ -4,11 +4,16 @@ metadata:
   name: artifactor
   namespace: artifactor
   labels:
-    app: artifactor
+    helm.sh/chart: artifactor-0.7.1
+    app.kubernetes.io/name: artifactor
+    app.kubernetes.io/instance: artifactor
+    app.kubernetes.io/version: "0.7.1"
+    app.kubernetes.io/managed-by: Helm
 spec:
   type: ClusterIP
   selector:
-    app: artifactor
+    app.kubernetes.io/name: artifactor
+    app.kubernetes.io/instance: artifactor
   ports:
     - name: http
       port: 8080

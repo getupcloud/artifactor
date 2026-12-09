@@ -4,32 +4,36 @@ metadata:
   name: artifactor
   namespace: artifactor
   labels:
-    app: artifactor
+    helm.sh/chart: artifactor-0.7.1
+    app.kubernetes.io/name: artifactor
+    app.kubernetes.io/instance: artifactor
+    app.kubernetes.io/version: "0.7.1"
+    app.kubernetes.io/managed-by: Helm
 spec:
   replicas: 1
   selector:
     matchLabels:
-      app: artifactor
+      app.kubernetes.io/name: artifactor
+      app.kubernetes.io/instance: artifactor
   template:
     metadata:
       labels:
-        app: artifactor
+        app.kubernetes.io/name: artifactor
+        app.kubernetes.io/instance: artifactor
     spec:
       serviceAccountName: artifactor
       securityContext:
+        fsGroup: 65532
+        runAsGroup: 65532
         runAsNonRoot: true
         runAsUser: 65532
-        runAsGroup: 65532
-        # makes emptyDir volumes group-writable for uid 65532 (also
-        # required to satisfy the OpenShift artifactor SCC)
-        fsGroup: 65532
         seccompProfile:
           type: RuntimeDefault
       imagePullSecrets:
         - name: artifactor-docker-image-token
       containers:
         - name: scanner
-          image: ghcr.io/getupcloud/artifactor:0.7.1 # build with `make docker-build` and set your tag
+          image: "ghcr.io/getupcloud/artifactor:0.7.1"
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
@@ -40,22 +44,21 @@ spec:
             - name: TMPDIR
               value: /tmp # writable emptyDir (image layers + temp files)
             - name: DB_DIR
-              value: /data/db
+              value: "/data/db"
             # save every successful scan under /data/history (survives
             # container restarts; dies with the pod — emptyDir)
             - name: HISTORY_DIR
-              value: /data/history
+              value: "/data/history"
             # shown in the execution logs and report title (optional)
             - name: CUSTOMER_NAME
               value: ""
             - name: CLUSTER_NAME
               value: ""
-            # run one scan as soon as the DB is ready (the pod has no one
-            # clicking "Scan now" right after the install)
+            # run one scan as soon as the DB is ready (nobody clicks
+            # "Scan now" right after the install)
             - name: SCAN_ON_START
               value: "true"
-            # match Go main modules with pseudo-versions (v0.0.0-...): finds
-            # CVEs otherwise silently skipped, at the cost of false positives
+            # match Go main modules with pseudo-versions (false positives!)
             - name: GO_MAIN_MODULE_PSEUDO_VERSIONS
               value: "false"
             - name: SCAN_INTERVAL
@@ -79,28 +82,23 @@ spec:
             - name: METRICS_CVE_DETAIL
               value: "false"
             # path to a PEM CA certificate for the grype DB download server
-            # (set by `install --db-ca-cert`)
+            # (set by `artifactor install --db-ca-cert`)
             - name: DB_CA_CERT
               value: ""
           resources:
-            requests:
-              cpu: 100m
-              memory: 256Mi
-              # the emptyDirs (/data grype DB + history, /tmp image layers)
-              # are ephemeral storage of the node: request enough for the DB
-              # so the scheduler accounts for it
-              ephemeral-storage: 4Gi
             limits:
               cpu: "2"
-              memory: 4Gi
-              # DB + peak of parallel scans (concurrency x largest image)
               ephemeral-storage: 12Gi
+              memory: 4Gi
+            requests:
+              cpu: 100m
+              ephemeral-storage: 4Gi
+              memory: 256Mi
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
-              drop: ["ALL"]
-            # the container root filesystem is read-only; writable space
-            # lives in the /data and /tmp emptyDirs
+              drop:
+              - ALL
             readOnlyRootFilesystem: true
           readinessProbe:
             httpGet:
@@ -123,8 +121,8 @@ spec:
       volumes:
         - name: data
           emptyDir:
-            sizeLimit: 8Gi # grype DB ~3.5Gi + scan history
+            sizeLimit: 8Gi
         - name: tmp
           emptyDir:
-            sizeLimit: 4Gi # image layers and temp files
+            sizeLimit: 4Gi
 # DB_CA_VOLUME_PLACEHOLDER

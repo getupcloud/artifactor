@@ -2,13 +2,18 @@ apiVersion: monitoring.coreos.com/v1
 kind: ServiceMonitor
 metadata:
   name: artifactor
-  namespace: artifactor
+  namespace: __NAMESPACE__
   labels:
-    app: artifactor
+    helm.sh/chart: artifactor-0.7.1
+    app.kubernetes.io/name: artifactor
+    app.kubernetes.io/instance: artifactor
+    app.kubernetes.io/version: "0.7.1"
+    app.kubernetes.io/managed-by: Helm
 spec:
   selector:
     matchLabels:
-      app: artifactor
+      app.kubernetes.io/name: artifactor
+      app.kubernetes.io/instance: artifactor
   namespaceSelector:
     matchNames:
       - __NAMESPACE__

@@ -19,11 +19,14 @@ import (
 )
 
 // The deploy manifests are embedded in the binary so `artifactor install`
-// works from any host without the repository checked out. The .yaml.tmpl
-// templates are included only when their flag is given (imagepullsecret:
-// --image-token-env; openshift: --openshift; dbca: --db-ca-cert;
-// servicemonitor + prometheusrule: --service-monitor); the .tmpl extension
-// also keeps a plain `kubectl apply -f deploy/` from applying them.
+// works from any host without the repository checked out. They are
+// GENERATED from the Helm chart (the single source of truth) by
+// `make manifests` — do not edit them by hand; CI fails when they are
+// stale. The .yaml.tmpl templates are included only when their flag is
+// given (imagepullsecret: --image-token-env; openshift: --openshift;
+// dbca: --db-ca-cert; servicemonitor + prometheusrule: --service-monitor);
+// the .tmpl extension also keeps a plain `kubectl apply -f deploy/` from
+// applying them.
 //
 //go:embed deploy/*.yaml deploy/*.yaml.tmpl
 var manifestsFS embed.FS

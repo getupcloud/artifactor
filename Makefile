@@ -31,7 +31,7 @@ endif
 
 SHELL := /bin/bash
 .ONESHELL:
-.PHONY: help build test vet fmt run export bump docker-build docker-push deploy undeploy port-forward logs tidy update-deps clean build-session start-session
+.PHONY: help build test vet fmt run export bump manifests docker-build docker-push deploy undeploy port-forward logs tidy update-deps clean build-session start-session
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-16s %s\n", $$1, $$2}'
@@ -56,18 +56,18 @@ run: ## Run locally against your kubeconfig (dev mode)
 export: ## Run a scan and export the full report (scan.html + sbom/ + grype/) to ./export/
 	rm -rf export && go run . scan --db-dir ./grype-db --export export
 
-bump: gitleaks ## Bump VERSION (Makefile), the image tag (deploy/deployment.yaml) and the chart version (chart/artifactor)
+bump: gitleaks ## Bump VERSION (Makefile) and the chart version (chart/artifactor); regenerate deploy/ from the chart (requires helm)
 	@read -p 'Next version: ' -e -i "$(VERSION)" NEXT_VERSION
 	if [ "$(VERSION)" == "$$NEXT_VERSION" ]; then
 		echo "Error: same version"
 		exit 1
 	fi
 	sed -i -E 's|^(VERSION[[:space:]]*\?=[[:space:]]*).*|\1'"$$NEXT_VERSION"'|' Makefile
-	sed -i -E 's|(image:[[:space:]]*$(IMAGE_NAME):)[^ #]*|\1'"$$NEXT_VERSION"'|' deploy/deployment.yaml
 	sed -i -E 's|^(version:[[:space:]]*).*|\1'"$$NEXT_VERSION"'|' chart/artifactor/Chart.yaml
 	sed -i -E 's|^(appVersion:[[:space:]]*).*|\1"'"$$NEXT_VERSION"'"|' chart/artifactor/Chart.yaml
 	sed -i -E 's|(^[[:space:]]*tag:[[:space:]]*")[^"]*|\1'"$$NEXT_VERSION"'|' chart/artifactor/values.yaml
-	git commit -m "Bump version $$NEXT_VERSION" Makefile deploy/deployment.yaml chart/artifactor/Chart.yaml chart/artifactor/values.yaml
+	$(MAKE) manifests
+	git commit -m "Bump version $$NEXT_VERSION" Makefile chart/artifactor/Chart.yaml chart/artifactor/values.yaml deploy/
 
 release: ## Execute github release workflow
 	@read -p 'gh workflow run release ? [Y/n]: ' res
@@ -101,7 +101,10 @@ port-forward: ## Forward local port 8080 to the service
 	$(KUBECTL) port-forward -n $(NAMESPACE) svc/artifactor 8080:8080
 
 logs: ## Follow the scanner pod logs
-	$(KUBECTL) logs -n $(NAMESPACE) -l app=artifactor -f
+	$(KUBECTL) logs -n $(NAMESPACE) -l app.kubernetes.io/name=artifactor -f
+
+manifests: ## Regenerate deploy/ manifests from the Helm chart (requires helm)
+	./scripts/generate-manifests.sh
 
 tidy: ## Tidy the Go module
 	go mod tidy

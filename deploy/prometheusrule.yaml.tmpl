@@ -4,7 +4,11 @@ metadata:
   name: artifactor-cves
   namespace: artifactor
   labels:
-    app: artifactor
+    helm.sh/chart: artifactor-0.7.1
+    app.kubernetes.io/name: artifactor
+    app.kubernetes.io/instance: artifactor
+    app.kubernetes.io/version: "0.7.1"
+    app.kubernetes.io/managed-by: Helm
 spec:
   groups:
     - name: artifactor.cves
@@ -15,11 +19,11 @@ spec:
           labels:
             severity: critical
           annotations:
-            summary: CVE(s) with severity critical in container image {{ $labels.image }}:{{ $labels.tag }}
+            summary: CVE(s) with severity {{ $labels.severity }} in container image {{ $labels.image }}:{{ $labels.tag }}
             description: >-
               Image {{ $labels.image }}:{{ $labels.tag }} running as
               {{ $labels.kind }}/{{ $labels.object }} in namespace
-              {{ $labels.namespace }} has {{ $value }} critical CVE(s).
+              {{ $labels.namespace }} has {{ $value }} {{ $labels.severity }} CVE(s).
               Last scan: {{ with query (printf "artifactor_image_last_scan_timestamp_seconds{image=\"%s\",tag=\"%s\"}" $labels.image $labels.tag) }}{{ with index . 0 }}{{ . | value | humanizeTimestamp }}{{ end }}{{ end }}.
         - alert: ArtifactorImageHighCVEs
           expr: sum by (image, tag, namespace, kind, object) (artifactor_image_vulnerabilities{severity="high"}) > 0
@@ -27,11 +31,11 @@ spec:
           labels:
             severity: high
           annotations:
-            summary: CVE(s) with severity high in container image {{ $labels.image }}:{{ $labels.tag }}
+            summary: CVE(s) with severity {{ $labels.severity }} in container image {{ $labels.image }}:{{ $labels.tag }}
             description: >-
               Image {{ $labels.image }}:{{ $labels.tag }} running as
               {{ $labels.kind }}/{{ $labels.object }} in namespace
-              {{ $labels.namespace }} has {{ $value }} high CVE(s).
+              {{ $labels.namespace }} has {{ $value }} {{ $labels.severity }} CVE(s).
               Last scan: {{ with query (printf "artifactor_image_last_scan_timestamp_seconds{image=\"%s\",tag=\"%s\"}" $labels.image $labels.tag) }}{{ with index . 0 }}{{ . | value | humanizeTimestamp }}{{ end }}{{ end }}.
         - alert: ArtifactorGrypeDBStale
           expr: (time() - artifactor_grype_db_built_timestamp_seconds) > 259200
@@ -39,7 +43,7 @@ spec:
           labels:
             severity: warning
           annotations:
-            summary: grype vulnerability database older than 3 days
+            summary: grype vulnerability database older than 259200 seconds
             description: >-
               The grype vulnerability database was built {{ $value | humanizeDuration }} ago;
               scans keep running, but recent CVEs may be missing.
@@ -49,7 +53,7 @@ spec:
           labels:
             severity: warning
           annotations:
-            summary: Registry {{ $labels.registry }} access errors above 20%
+            summary: Registry {{ $labels.registry }} access errors above 0.2
             description: >-
               Registry {{ $labels.registry }} failed {{ $value | humanizePercentage }} of the
               image accesses in the last scan: images from it are not being

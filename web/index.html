@@ -1239,6 +1239,26 @@ function toggleExpansion(tr, c) {
         '<span class="exp-kind">' + esc((l.kind || "path") + ":") + "</span> " + esc(l.path)).join("<br>") + "</div>" : "") +
       "</div>"
     : "";
+  // CVSS block: one line per vector with its base score
+  const cvssBlock = (c.cvss || []).length
+    ? '<div class="exp-artifact">' +
+      '<div class="exp-label">CVSS</div>' +
+      (c.cvss || []).map((e) =>
+        '<div class="mono"><span class="exp-kind">' + esc(e.version ? "CVSS v" + e.version : "CVSS") + "</span> " +
+        esc(e.source || "unknown source") + " — base score <b>" + esc(String(e.baseScore ?? 0)) + "</b>" +
+        (e.vector ? " · " + esc(e.vector) : "") + "</div>"
+      ).join("") +
+      "</div>"
+    : "";
+  // severity source: the grype namespace that provided the severity and
+  // whether it was derived from a CVSS score (vendor severity first)
+  const severitySourceBlock = c.severitySource
+    ? '<div class="exp-artifact">' +
+      '<div class="exp-label">SEVERITY SOURCE</div>' +
+      '<div class="mono">' + esc(c.severitySource.namespace || "unknown") + " " +
+      '<span class="exp-kind">' + (c.severitySource.fromCvss ? "(derived from CVSS score)" : "(vendor severity)") + "</span></div>" +
+      "</div>"
+    : "";
   const er = document.createElement("tr");
   er.className = "expand-row";
   er.innerHTML = '<td colspan="' + colspan + '"></td>';
@@ -1256,6 +1276,8 @@ function toggleExpansion(tr, c) {
       "</span>"
     ).join("") + "</div>" +
     artifactBlock +
+    cvssBlock +
+    severitySourceBlock +
     '<div class="exp-desc-head"><span class="exp-label">DESCRIPTION</span></div>' +
     '<div class="exp-desc">' + esc(c.description || "No description available.") + "</div>" +
     (urls.length
@@ -1648,7 +1670,8 @@ function csvField(v) {
 // filters (used in offline snapshot mode — not just the visible page).
 function downloadCSVClient() {
   const lines = [["Image", "Namespace", "Controller", "CVE", "Severity", "Package",
-    "Version", "Type", "PURL", "Location", "Fixed In", "Matcher", "Description", "Data Source", "KEV", "EPSS"]];
+    "Version", "Type", "PURL", "Location", "Fixed In", "Matcher", "Description", "Data Source", "KEV", "EPSS",
+    "CVSS", "Severity Source", "Severity From CVSS"]];
   for (const c of snapshotFilterCVEs(buildCVEsParams(), historyData || SNAPSHOT)) {
     const insts = (c.images || []).filter((ref) => ref.image === c.image);
     lines.push([
@@ -1659,6 +1682,9 @@ function downloadCSVClient() {
       c.purl || "", (c.locations || []).map((l) => l.path).join("; "),
       (c.fixedIn || []).join("; "), c.matcher || "", c.description || "", c.dataSource || "",
       c.kev ? "true" : "false", (c.epss || 0).toFixed(3),
+      (c.cvss || []).map((e) => e.source + " v" + e.version + " " + e.vector + "=" + (e.baseScore || 0).toFixed(1)).join("; "),
+      (c.severitySource || {}).namespace || "",
+      c.severitySource ? (c.severitySource.fromCvss ? "true" : "false") : "",
     ]);
   }
   const text = lines.map((l) => l.map(csvField).join(",")).join("\n");

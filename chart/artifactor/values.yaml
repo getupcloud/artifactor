@@ -139,9 +139,19 @@ service:
 # chart creates the ConfigMap, mounts it into the pod and sets DB_CA_CERT.
 dbCaCert: ""
 
+# -- Additional imagePullSecrets to reference in the pod spec: names of
+# Secrets that already exist in the release namespace (created e.g. by
+# External Secrets, Vault or Sealed Secrets). Prefer this over
+# imagePullSecret.dockerconfigjson, whose credentials are stored in plain
+# text in the release values. Only used to pull the artifactor image
+# itself; the scanned images keep using each pod's own imagePullSecrets.
+imagePullSecrets: []
+
 imagePullSecret:
   # -- Create the dockerconfigjson Secret and reference it in the Deployment
   # (e.g. to pull ghcr.io/getupcloud/artifactor from a private registry).
+  # Prefer imagePullSecrets (above) to reference a Secret that already
+  # exists: this block stores the credentials in plain text in the release.
   create: false
   # -- Contents of the .dockerconfigjson file (plain JSON; the chart
   # base64-encodes it). Set it with e.g.

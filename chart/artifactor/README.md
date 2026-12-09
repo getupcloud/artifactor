@@ -48,6 +48,7 @@ kubectl port-forward -n artifactor svc/artifactor 8080:8080
 | `persistence.data.sizeLimit` | `8Gi` | size limit of the `/data` emptyDir (grype DB ~3.5Gi + scan history) |
 | `persistence.tmp.sizeLimit` | `4Gi` | size limit of the `/tmp` emptyDir (image layers and temp files of syft/grype and VEX uploads) |
 | `dbCaCert` | `""` | PEM CA of the grype DB server: creates the ConfigMap, mount and `DB_CA_CERT` |
+| `imagePullSecrets` | `[]` | extra `imagePullSecrets` referenced in the pod spec: names of Secrets that already exist in the release namespace (e.g. from External Secrets or Sealed Secrets) — **recommended** over `imagePullSecret.dockerconfigjson`, which stores credentials in plain text in the release values; only used to pull the artifactor image itself |
 | `imagePullSecret.create` / `.dockerconfigjson` | `false` / `""` | dockerconfigjson Secret (plain JSON; base64-encoded by the chart) |
 | `imagePullSecret.name` / `.dockerconfigjsonBase64` | `""` / `""` | name of the Secret (the Deployment references it even when `create` is `false`) and an already base64-encoded `.dockerconfigjson` payload (overrides `dockerconfigjson`; used by the generated `deploy/` manifests) |
 | `installPlaceholders` | `false` | render the hooks used by `artifactor install` (empty `DB_CA_CERT` env + `# DB_CA_*` markers, commented `ArtifactorNoRecentScan` rule); only the generated `deploy/` manifests use it |
@@ -105,7 +106,13 @@ helm install artifactor ./chart/artifactor -n artifactor --create-namespace \
 helm install artifactor ./chart/artifactor -n artifactor --create-namespace \
   --set-file dbCaCert=db-ca.crt
 
-# private image registry
+# private image registry: reference a Secret that already exists
+# (recommended — no credentials end up in the release values)
+helm install artifactor ./chart/artifactor -n artifactor --create-namespace \
+  --set imagePullSecrets[0].name=my-registry-secret
+
+# private image registry: let the chart create the Secret from your
+# docker config (the credentials are stored in plain text in the release)
 helm install artifactor ./chart/artifactor -n artifactor --create-namespace \
   --set imagePullSecret.create=true \
   --set-file imagePullSecret.dockerconfigjson=config.json

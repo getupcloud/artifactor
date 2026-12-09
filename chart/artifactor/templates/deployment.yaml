@@ -25,9 +25,10 @@ spec:
       serviceAccountName: {{ include "artifactor.serviceAccountName" . }}
       securityContext:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
-      {{- if or .Values.imagePullSecret.create .Values.imagePullSecret.name }}
+      {{- $pullSecrets := include "artifactor.imagePullSecretNames" . }}
+      {{- if trim $pullSecrets }}
       imagePullSecrets:
-        - name: {{ if .Values.imagePullSecret.name }}{{ .Values.imagePullSecret.name }}{{ else }}{{ include "artifactor.fullname" . }}-image-token{{ end }}
+        {{- $pullSecrets | nindent 8 }}
       {{- end }}
       containers:
         - name: scanner

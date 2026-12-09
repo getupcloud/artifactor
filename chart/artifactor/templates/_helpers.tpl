@@ -60,3 +60,28 @@ Name of the ServiceAccount used by the Deployment.
 {{- required "serviceAccount.name is required when serviceAccount.create is false" .Values.serviceAccount.name }}
 {{- end }}
 {{- end }}
+
+{{/*
+imagePullSecrets referenced in the pod spec: the explicitly listed
+imagePullSecrets (existing Secrets) plus the one derived from
+imagePullSecret (created by the chart or referenced by name),
+deduplicated. Empty names are skipped.
+*/}}
+{{- define "artifactor.imagePullSecretNames" -}}
+{{- $names := list -}}
+{{- range .Values.imagePullSecrets -}}
+{{- if .name -}}
+{{- $names = append $names .name -}}
+{{- end -}}
+{{- end -}}
+{{- if or .Values.imagePullSecret.create .Values.imagePullSecret.name -}}
+{{- $names = append $names (default (printf "%s-image-token" (include "artifactor.fullname" .)) .Values.imagePullSecret.name) -}}
+{{- end -}}
+{{- if $names -}}
+{{- $items := list -}}
+{{- range $names | uniq -}}
+{{- $items = append $items (dict "name" .) -}}
+{{- end -}}
+{{- $items | toYaml -}}
+{{- end -}}
+{{- end -}}

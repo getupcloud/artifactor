@@ -50,7 +50,9 @@
   `/api/cves-page` (tabela de CVEs paginada: mesmos filtros de
   `/api/cves` + `page`/`pageSize`/`sort`/`dir`, clamp na última página,
   `{rows,total,page,pageSize}`; sort em cve/severity/package/version/
-  image/matcher com tie-break na ordem default),
+  image/matcher/epss com tie-break na ordem default; filtros `kev=1`
+  (só CVEs do catálogo KEV da CISA) e `epssMin=0..1` valem também no
+  CSV),
   `/api/scan/cancel` (cancela o scan em andamento; imagens "scanning"
   voltam a "queued"), `/api/db/update` (força um update do banco em
   background, ignorando o TTL de 2h; 409 com update em andamento) e
@@ -66,12 +68,13 @@
   `prometheus.Collector` customizado a cada scrape): `artifactor_image_status`,
   `artifactor_image_vulnerabilities` e `artifactor_image_cve`, uma série
   por **instância de workload** (labels
-  image/tag/status ou severity/fixed ou cve/severity +
+  image/tag/status ou severity/fixed/kev ou cve/severity +
   namespace/kind/object do workload — `kind/nome` vem do `Controller` da
   descoberta; imagens sem workload ficam com os três vazios). O gauge
-  `artifactor_image_vulnerabilities{severity,fixed}` conta **CVEs
-  distintas por severidade e fixabilidade** (`fixed="true"` = pelo menos
-  um match da CVE tem `FixedIn`; maior severidade vence; VEX excluído) —
+  `artifactor_image_vulnerabilities{severity,fixed,kev}` conta **CVEs
+  distintas por severidade, fixabilidade e KEV** (`fixed="true"` = pelo
+  menos um match da CVE tem `FixedIn`; `kev="true"` = pelo menos um match
+  está no catálogo KEV da CISA; maior severidade vence; VEX excluído) —
   cardinalidade baixa, é o que dashboards/alertas usam. As séries
   por-CVE (`artifactor_image_cve` e `artifactor_image_cve_vex_suppressed`)
   são opcionais via `--metrics-cve-detail`/`METRICS_CVE_DETAIL` (default
@@ -480,7 +483,8 @@
   contagem de CVEs por severidade/fix com detail opcional
   (`artifactor_image_vulnerabilities` + `--metrics-cve-detail`, default
   false no deployment/chart) e PrometheusRules do chart configuráveis
-  (`prometheusRule.severities`, `fixableOnly`, `namespaceSelector`,
+  (`prometheusRule.severities`, `fixableOnly`, `kevOnly`,
+  `namespaceSelector`,
   `excludeNamespaces`, `for`) sobre a contagem, métricas de self-health
   com o client oficial do Prometheus (`artifactor_build_info`,
   collectors Go/process, `artifactor_scan_runs_total{result}`,
@@ -500,4 +504,8 @@
   matcher golang em granularidade de função; warning agregado por scan
   com contagem), imagem de produção distroless + toolchain Go 1.27.4 +
   gate grype no docker-build (0 críticas/altas fixáveis na própria
-  imagem, issue #33).)
+  imagem, issue #33), KEV + EPSS nas CVEs (campos `kev`/`epss`/
+  `epssPercentile` do metadata do grype; badge/coluna/filtros no SPA e
+  no snapshot; filtros `kev=1`/`epssMin` e sort `epss` na API/CSV;
+  label `kev` em `artifactor_image_vulnerabilities` +
+  `prometheusRule.kevOnly`, issue #29).)

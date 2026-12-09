@@ -2,7 +2,7 @@
 
 Web app (Pod + Service no Kubernetes) que escaneia **todas as imagens de contêiner rodando no cluster** em busca de CVEs, usando **syft** e **grype como bibliotecas Go embutidas** (nenhum binário externo é instalado) e o **client-go oficial** para falar com a API do cluster via `kubernetes.default.svc`.
 
-O resultado é apresentado em uma **SPA** (Single-Page Application) que permite filtrar os CVEs pelos **nomes dos artefatos (pacotes) encontrados pelo syft**, por severidade e por ID de CVE.
+O resultado é apresentado em uma **SPA** (Single-Page Application) que permite filtrar os CVEs pelos **nomes dos artefatos (pacotes) encontrados pelo syft**, por severidade e por ID de CVE, e priorizá-los por **KEV** (catálogo Known Exploited Vulnerabilities da CISA — badge e filtro "KEV only") e **EPSS** (probabilidade de exploração nos próximos 30 dias — coluna ordenável e filtro de EPSS mínimo).
 
 > [!IMPORTANT]
 > O comando deve ser executado a partir de um local que tenha acesso tanto a API do cluster através do `kubeconfig`, quanto dos `registros de imagens` de containers que executam no cluster.
@@ -117,8 +117,8 @@ para a lista completa.
 |---|---|---|
 | GET | `/api/status` | modo do client k8s, estado do banco grype, se um scan está rodando |
 | GET | `/api/images` | resumo por imagem: status, contagem de CVEs por severidade |
-| GET | `/api/cves?image=&artifact=&severity=&exclude=&id=&fixed=&namespace=` | CVEs filtrados (artifact = substring do nome do pacote syft) |
-| GET | `/api/cves-page?…&page=1&pageSize=100&sort=&dir=` | CVEs paginados (mesmos filtros de `/api/cves`): `{rows, total, page, pageSize}`; `sort` é um de `cve`, `severity`, `package`, `version`, `image` ou `matcher` e `dir` é `asc`/`desc` (vazio = ordem default severity/package/id); `page` faz clamp para a última página e `pageSize` é limitado a 500 |
+| GET | `/api/cves?image=&artifact=&severity=&exclude=&id=&fixed=&namespace=&kev=&epssMin=` | CVEs filtrados (artifact = substring do nome do pacote syft; `kev=1` mantém só CVEs do catálogo Known Exploited Vulnerabilities da CISA; `epssMin` mantém linhas com EPSS ≥ valor, 0..1) |
+| GET | `/api/cves-page?…&page=1&pageSize=100&sort=&dir=` | CVEs paginados (mesmos filtros de `/api/cves`): `{rows, total, page, pageSize}`; `sort` é um de `cve`, `severity`, `package`, `version`, `image`, `matcher` ou `epss` e `dir` é `asc`/`desc` (vazio = ordem default severity/package/id); `page` faz clamp para a última página e `pageSize` é limitado a 500 |
 | GET | `/api/namespaces` | namespaces distintos dos workloads das imagens escaneadas |
 | GET | `/api/artifacts?image=&q=` | nomes distintos de artefatos (pacotes) encontrados pelo syft |
 | POST | `/api/scan` | dispara um rescan de todas as imagens |

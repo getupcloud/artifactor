@@ -2,7 +2,7 @@
 
 Web app (Pod + Service on Kubernetes) that scans **all container images running in the cluster** for CVEs, using **syft** and **grype as embedded Go libraries** (no external binary is installed) and the **official client-go** to talk to the cluster API through `kubernetes.default.svc`.
 
-Results are presented in a **SPA** (Single-Page Application) that lets you filter CVEs by the **artifact (package) names found by syft**, by severity and by CVE ID.
+Results are presented in a **SPA** (Single-Page Application) that lets you filter CVEs by the **artifact (package) names found by syft**, by severity and by CVE ID, and prioritize them by **KEV** (CISA's Known Exploited Vulnerabilities catalog — a badge and a "KEV only" filter) and **EPSS** (exploitation probability in the next 30 days — a sortable column and a minimum-EPSS filter).
 
 > [!IMPORTANT]
 > The command must run from a machine that can reach both the cluster API (through the `kubeconfig`) and the **container image registries** of the images running in the cluster.
@@ -118,8 +118,8 @@ for the full list.
 |---|---|---|
 | GET | `/api/status` | k8s client mode, grype DB state, whether a scan is running |
 | GET | `/api/images` | per-image summary: status, CVE count by severity |
-| GET | `/api/cves?image=&artifact=&severity=&exclude=&id=&fixed=&namespace=` | filtered CVEs (artifact = substring of the syft package name) |
-| GET | `/api/cves-page?…&page=1&pageSize=100&sort=&dir=` | paginated CVEs (same filters as `/api/cves`): `{rows, total, page, pageSize}`; `sort` is one of `cve`, `severity`, `package`, `version`, `image` or `matcher` and `dir` is `asc`/`desc` (empty = the default severity/package/id order); `page` clamps to the last page and `pageSize` caps at 500 |
+| GET | `/api/cves?image=&artifact=&severity=&exclude=&id=&fixed=&namespace=&kev=&epssMin=` | filtered CVEs (artifact = substring of the syft package name; `kev=1` keeps only CVEs in CISA's Known Exploited Vulnerabilities catalog; `epssMin` keeps rows whose EPSS is at least the value, 0..1) |
+| GET | `/api/cves-page?…&page=1&pageSize=100&sort=&dir=` | paginated CVEs (same filters as `/api/cves`): `{rows, total, page, pageSize}`; `sort` is one of `cve`, `severity`, `package`, `version`, `image`, `matcher` or `epss` and `dir` is `asc`/`desc` (empty = the default severity/package/id order); `page` clamps to the last page and `pageSize` caps at 500 |
 | GET | `/api/namespaces` | distinct namespaces of the workloads running scanned images |
 | GET | `/api/artifacts?image=&q=` | distinct artifact (package) names found by syft |
 | POST | `/api/scan` | triggers a rescan of all images |

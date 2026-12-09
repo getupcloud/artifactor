@@ -331,6 +331,10 @@ tr.expand-row:hover td { background: var(--bg); }
   background: transparent; color: var(--medium);
   border: 1px solid var(--medium); font-weight: 600;
 }
+.badge.kev {
+  background: transparent; color: #e8a33d;
+  border: 1px solid #e8a33d; font-weight: 600;
+}
 .vex-file { color: var(--muted); font-size: 11px; }
 .mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12px; }
 .pkgname { font-weight: 600; }
@@ -539,6 +543,14 @@ tr.expand-row:hover td { background: var(--bg); }
         <input type="checkbox" id="fixed-filter">
         Only CVEs with fix
       </label>
+      <label class="cb" title="Show only CVEs in CISA's Known Exploited Vulnerabilities catalog (known to be exploited in the wild)">
+        <input type="checkbox" id="kev-filter">
+        KEV only
+      </label>
+      <label title="Minimum EPSS probability: chance of exploitation in the next 30 days, in percent">
+        EPSS ≥
+        <input type="number" id="epss-filter" min="0" max="100" step="1" placeholder="0–100">
+      </label>
       <label class="ns" title="Show only CVEs affecting workloads in this namespace">
         Namespace
         <select id="namespace-filter">
@@ -567,6 +579,7 @@ tr.expand-row:hover td { background: var(--bg); }
             <th></th>
             <th data-sort="cve" title="Sort by CVE ID">CVE</th>
             <th data-sort="severity" title="Sort by severity">Severity</th>
+            <th data-sort="epss" title="Sort by EPSS (probability of exploitation in the next 30 days)">EPSS</th>
             <th data-sort="package" title="Sort by package name">Package</th>
             <th data-sort="version" title="Sort by package version">Version</th>
             <th>Fixed in</th>
@@ -628,6 +641,7 @@ function compareCVEs(a, b, key) {
     case "version": return (a.packageVersion || "").localeCompare(b.packageVersion || "");
     case "image": return (a.image || "").localeCompare(b.image || "");
     case "matcher": return (a.matcher || "").localeCompare(b.matcher || "");
+    case "epss": return (a.epss || 0) - (b.epss || 0);
   }
   return 0;
 }
@@ -648,6 +662,8 @@ function snapshotFilterCVEs(params, data = SNAPSHOT) {
   const excluded = (params.get("exclude") || "").split(",").map((s) => s.trim()).filter(Boolean);
   const fixedOnly = params.get("fixed") === "1";
   const excludeVex = params.get("exclude-vex") === "1";
+  const kevOnly = params.get("kev") === "1";
+  const epssMin = parseFloat(params.get("epssMin") || "0") || 0;
   const rows = ((data && data.cves) || []).filter((c) =>
     (!image || c.image === image) &&
     (!namespace || (c.images || []).some((ref) => ref.image === c.image && ref.namespace === namespace)) &&
@@ -656,7 +672,9 @@ function snapshotFilterCVEs(params, data = SNAPSHOT) {
     (!sevs.length || sevs.includes(c.severity)) &&
     (!excluded.length || !excluded.includes(c.severity)) &&
     (!fixedOnly || (c.fixedIn && c.fixedIn.length > 0)) &&
-    (!excludeVex || !c.vexStatus)
+    (!excludeVex || !c.vexStatus) &&
+    (!kevOnly || c.kev) &&
+    ((c.epss || 0) >= epssMin)
   );
   rows.sort(defaultCVECompare);
   return rows;
@@ -1041,6 +1059,9 @@ function buildCVEsParams() {
   if (ns) params.set("namespace", ns);
   if ($("vex-filter").checked) params.set("exclude-vex", "1");
   if ($("fixed-filter").checked) params.set("fixed", "1");
+  if ($("kev-filter").checked) params.set("kev", "1");
+  const epssPct = parseFloat($("epss-filter").value);
+  if (!isNaN(epssPct) && epssPct > 0) params.set("epssMin", String(epssPct / 100));
   // chips start all "on"; clicking one turns that severity OFF (excluded)
   if (state.sevFilter.size) params.set("exclude", [...state.sevFilter].join(","));
   return params;
@@ -1097,11 +1118,20 @@ async function loadCVEs() {
       ? ' <span class="badge vex" title="Ignored by VEX (' + esc(c.vexStatus) + ') via ' + esc(c.vexFile) + '">VEX</span> ' +
         '<span class="vex-file mono">' + esc(vexBaseName(c.vexFile)) + "</span>"
       : "";
+    // CISA Known Exploited Vulnerabilities: exploited in the wild
+    const kevBadge = c.kev
+      ? ' <span class="badge kev" title="CISA Known Exploited Vulnerabilities: exploited in the wild">KEV</span>'
+      : "";
     const fixed = (c.fixedIn || []).slice(0, 3).map(esc).join(", ");
+    const epssTitle = c.epss
+      ? (c.epssPercentile ? "EPSS " + (c.epss * 100).toFixed(1) + "% (p" + (c.epssPercentile * 100).toFixed(0) + ")" : "")
+      : "";
     tr.innerHTML =
       '<td class="chev">▸</td>' +
-      "<td>" + idCell + vexBadge + "</td>" +
+      "<td>" + idCell + kevBadge + vexBadge + "</td>" +
       '<td><span class="badge ' + esc(c.severity) + '">' + esc(c.severity) + "</span></td>" +
+      '<td class="mono' + (c.kev ? ' epss-kev' : '') + '" title="' + esc(epssTitle) + '">' +
+        (c.epss ? (c.epss * 100).toFixed(1) + "%" : "—") + "</td>" +
       '<td><span class="pkgname">' + esc(c.package) + '</span> <span class="desc">(' + esc(c.packageType) + ")</span></td>" +
       '<td class="mono">' + esc(c.packageVersion) + "</td>" +
       '<td class="fixed mono">' + (fixed || "—") + "</td>" +
@@ -1615,7 +1645,7 @@ function csvField(v) {
 // filters (used in offline snapshot mode — not just the visible page).
 function downloadCSVClient() {
   const lines = [["Image", "Namespace", "Controller", "CVE", "Severity", "Package",
-    "Version", "Type", "PURL", "Location", "Fixed In", "Matcher", "Description", "Data Source"]];
+    "Version", "Type", "PURL", "Location", "Fixed In", "Matcher", "Description", "Data Source", "KEV", "EPSS"]];
   for (const c of snapshotFilterCVEs(buildCVEsParams(), historyData || SNAPSHOT)) {
     const insts = (c.images || []).filter((ref) => ref.image === c.image);
     lines.push([
@@ -1625,6 +1655,7 @@ function downloadCSVClient() {
       c.id, c.severity, c.package, c.packageVersion, c.packageType,
       c.purl || "", (c.locations || []).map((l) => l.path).join("; "),
       (c.fixedIn || []).join("; "), c.matcher || "", c.description || "", c.dataSource || "",
+      c.kev ? "true" : "false", (c.epss || 0).toFixed(3),
     ]);
   }
   const text = lines.map((l) => l.map(csvField).join(",")).join("\n");
@@ -1820,6 +1851,8 @@ $("artifact-filter").oninput = () => {
 $("cve-filter").oninput = () => { clearTimeout(debounce); debounce = setTimeout(loadCVEs, 250); };
 $("vex-filter").onchange = loadCVEs;
 $("fixed-filter").onchange = loadCVEs;
+$("kev-filter").onchange = loadCVEs;
+$("epss-filter").oninput = () => { clearTimeout(debounce); debounce = setTimeout(loadCVEs, 250); };
 $("namespace-filter").onchange = loadCVEs;
 $("named-vuln-filter").onchange = loadCVEs;
 
@@ -1871,6 +1904,8 @@ $("clear-btn").onclick = () => {
   $("cve-filter").value = "";
   $("vex-filter").checked = false;
   $("fixed-filter").checked = false;
+  $("kev-filter").checked = false;
+  $("epss-filter").value = "";
   $("namespace-filter").value = "";
   $("named-vuln-filter").value = "";
   state.sevFilter.clear();

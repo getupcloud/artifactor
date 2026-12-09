@@ -147,6 +147,26 @@ imagePullSecret:
   # base64-encodes it). Set it with e.g.
   # --set-file imagePullSecret.dockerconfigjson=config.json
   dockerconfigjson: ""
+  # -- Already base64-encoded .dockerconfigjson payload (overrides
+  # dockerconfigjson; used by the generated deploy/ manifests, where the
+  # placeholder is replaced at install time).
+  dockerconfigjsonBase64: ""
+  # -- Name of the imagePullSecret: the Deployment references it even when
+  # create is false (an existing Secret), and the created Secret uses this
+  # name instead of <fullname>-image-token.
+  name: ""
+
+# -- Render the hooks used by `artifactor install` (empty DB_CA_CERT env
+# and # DB_CA_* placeholder comments in the Deployment, plus the commented
+# ArtifactorNoRecentScan rule in the PrometheusRule). Only the generated
+# deploy/ manifests (make manifests) use this; leave it false for regular
+# helm installs.
+installPlaceholders: false
+
+# -- Render a Namespace manifest (used by the generated deploy/ manifests).
+# Regular helm installs create the namespace with --create-namespace
+# instead.
+createNamespace: false
 
 openshift:
   # -- Create the OpenShift/OKD SecurityContextConstraints + RBAC that let

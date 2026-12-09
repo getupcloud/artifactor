@@ -25,9 +25,9 @@ spec:
       serviceAccountName: {{ include "artifactor.serviceAccountName" . }}
       securityContext:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
-      {{- if .Values.imagePullSecret.create }}
+      {{- if or .Values.imagePullSecret.create .Values.imagePullSecret.name }}
       imagePullSecrets:
-        - name: {{ include "artifactor.fullname" . }}-image-token
+        - name: {{ if .Values.imagePullSecret.name }}{{ .Values.imagePullSecret.name }}{{ else }}{{ include "artifactor.fullname" . }}-image-token{{ end }}
       {{- end }}
       containers:
         - name: scanner
@@ -88,6 +88,11 @@ spec:
             # path to a PEM CA certificate for the grype DB download server
             - name: DB_CA_CERT
               value: "/etc/artifactor/ca/ca.crt"
+            {{- else if .Values.installPlaceholders }}
+            # path to a PEM CA certificate for the grype DB download server
+            # (set by `artifactor install --db-ca-cert`)
+            - name: DB_CA_CERT
+              value: ""
             {{- end }}
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
@@ -115,6 +120,9 @@ spec:
               mountPath: /etc/artifactor/ca
               readOnly: true
             {{- end }}
+{{- if .Values.installPlaceholders }}
+# DB_CA_MOUNT_PLACEHOLDER
+{{- end }}
       volumes:
         - name: data
           emptyDir:
@@ -127,3 +135,6 @@ spec:
           configMap:
             name: {{ include "artifactor.fullname" . }}-db-ca
         {{- end }}
+{{- if .Values.installPlaceholders }}
+# DB_CA_VOLUME_PLACEHOLDER
+{{- end }}

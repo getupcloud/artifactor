@@ -23,6 +23,11 @@ kubectl port-forward -n artifactor svc/artifactor 8080:8080
 # browse http://127.0.0.1:8080/
 ```
 
+> **Note**: this chart is the single source of truth for the Kubernetes
+> manifests — the `deploy/` directory at the repo root (embedded in the
+> `artifactor install` binary) is **generated** from it by
+> `make manifests` (see `docs/adr/0006`). Do not edit `deploy/` by hand.
+
 ## Configuration
 
 | Value | Default | Description |
@@ -44,6 +49,9 @@ kubectl port-forward -n artifactor svc/artifactor 8080:8080
 | `persistence.tmp.sizeLimit` | `4Gi` | size limit of the `/tmp` emptyDir (image layers and temp files of syft/grype and VEX uploads) |
 | `dbCaCert` | `""` | PEM CA of the grype DB server: creates the ConfigMap, mount and `DB_CA_CERT` |
 | `imagePullSecret.create` / `.dockerconfigjson` | `false` / `""` | dockerconfigjson Secret (plain JSON; base64-encoded by the chart) |
+| `imagePullSecret.name` / `.dockerconfigjsonBase64` | `""` / `""` | name of the Secret (the Deployment references it even when `create` is `false`) and an already base64-encoded `.dockerconfigjson` payload (overrides `dockerconfigjson`; used by the generated `deploy/` manifests) |
+| `installPlaceholders` | `false` | render the hooks used by `artifactor install` (empty `DB_CA_CERT` env + `# DB_CA_*` markers, commented `ArtifactorNoRecentScan` rule); only the generated `deploy/` manifests use it |
+| `createNamespace` | `false` | render a Namespace manifest (the generated `deploy/` manifests use it); helm installs use `--create-namespace` instead |
 | `openshift.enabled` | `false` | OpenShift SCC + RBAC (requires cluster-admin) |
 | `serviceAccount.annotations` | `{}` | annotations added to the ServiceAccount — required by the cloud workload identities (AWS IRSA, GKE, Microsoft Entra); see "Cloud registry authentication" |
 | `podLabels` | `{}` | extra labels added to the pod template **in addition to** the selector labels (do not override `app.kubernetes.io/name`/`instance`: the Deployment selector is immutable); AKS Entra Workload ID requires `azure.workload.identity/use: "true"` |

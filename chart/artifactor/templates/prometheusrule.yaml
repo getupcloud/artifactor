@@ -70,4 +70,23 @@ spec:
             description: >-
               {{ `The artifactor Prometheus endpoint ({{ $labels.job }}) has been
               unreachable for more than ` }}{{ $.Values.prometheusRule.for }}{{ `: scans are not being reported.` }}
+        {{- if .Values.installPlaceholders }}
+        # ArtifactorNoRecentScan is intentionally commented out here: the
+        # manifests applied by `install` ship with SCAN_INTERVAL=0 (scans
+        # only on demand), so there is no scan interval to alert against.
+        # Set SCAN_INTERVAL in deploy/deployment.yaml and enable this rule
+        # with the matching threshold (2x the interval, in seconds); the
+        # Helm chart renders it automatically when scanInterval > 0.
+        #
+        # - alert: ArtifactorNoRecentScan
+        #   expr: (time() - artifactor_last_successful_scan_timestamp_seconds) > 7200
+        #   for: 5m
+        #   labels:
+        #     severity: warning
+        #   annotations:
+        #     summary: No successful artifactor scan in the last 2 hours
+        #     description: >-
+        #       {{ `The last successful scan finished {{ $value | humanizeDuration }} ago:
+        #       the scanner may be broken, not the cluster free of CVEs.` }}
+        {{- end }}
 {{- end }}

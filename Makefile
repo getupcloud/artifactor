@@ -128,4 +128,5 @@ start-session: ## Start a DeepSeek Coder session with SESSION.md as the initial 
 		-e NODE_OPTIONS="--max-old-space-size=8192" \
 		-u $$(id -u):$$(id -g) \
 		-v "$$PWD:/workspace" -w /workspace \
-		$(SESSION_IMAGE) $(DEEPSEEK) --plugin-dir /session/plugins/security-guidance "Read /workspace/SESSION.md, then /workspace/AGENTS.md, /workspace/docs/adr/ and /workspace/specs/ as the initial session context, then wait for instructions."
+		--name $(SESSION_IMAGE) \
+		$(SESSION_IMAGE) $(DEEPSEEK) --plugin-dir /session/plugins/security-guidance --plugin-dir /session/plugins/graphify "Read /workspace/SESSION.md, then /workspace/AGENTS.md, /workspace/docs/adr/ and /workspace/specs/ as the initial session context, then wait for instructions."

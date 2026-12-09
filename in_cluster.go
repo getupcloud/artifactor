@@ -65,6 +65,7 @@ type inClusterOpts struct {
 	KeepSBOM        bool
 	Insecure        bool
 	GoMainPseudo    bool
+	GoSymbols       bool
 	CustomerName    string
 	ClusterName     string
 	LogLevel        string
@@ -579,6 +580,11 @@ func scanPodArgs(o inClusterOpts) []string {
 	}
 	if o.GoMainPseudo {
 		args = append(args, "--go-main-module-pseudo-versions")
+	}
+	if !o.GoSymbols {
+		// only forwarded when disabled: the pod default is already true, and
+		// pods running an older image (without the flag) stay compatible.
+		args = append(args, "--go-symbols=false")
 	}
 	if len(o.Namespaces) > 0 {
 		args = append(args, "--namespace="+strings.Join(o.Namespaces, ","))

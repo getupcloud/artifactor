@@ -29,6 +29,7 @@ import (
 	"github.com/anchore/grype/grype/vulnerability"
 	"github.com/anchore/stereoscope/pkg/image"
 	"github.com/anchore/syft/syft"
+	"github.com/anchore/syft/syft/cataloging"
 	"github.com/anchore/syft/syft/format"
 	syftPkg "github.com/anchore/syft/syft/pkg"
 	"github.com/anchore/syft/syft/sbom"
@@ -544,6 +545,11 @@ type Options struct {
 	// for main modules with pseudo-versions (v0.0.0-...): finds CVEs that
 	// are otherwise silently skipped, at the cost of false positives.
 	GoMainModulePseudoVersions bool
+	// GoSymbols captures function symbols from Go binaries (pclntab) in the
+	// syft SBOM, so grype matches at function granularity instead of module
+	// granularity (fewer false positives on Go modules). Disable to save
+	// scan time and memory.
+	GoSymbols bool
 	// VexDocs holds the resolved VEX documents (OpenVEX or CSAF, already
 	// validated by ResolveVexFiles): the startup --vex files. The active
 	// set can be replaced at runtime with SetVexDocs (uploads via the UI).
@@ -615,6 +621,20 @@ func defaultMatchers(allowMainModulePseudoVersions bool) []match.Matcher {
 			AllowMainModulePseudoVersionComparison: allowMainModulePseudoVersions,
 		},
 	})
+}
+
+// createSBOMConfig builds the syft SBOM configuration of one image scan.
+// With GoSymbols (the CLI default), function symbols are captured from Go
+// binaries (pclntab) so grype matches at function granularity instead of
+// module granularity — the same the grype CLI does, since syft itself
+// defaults to no symbol capture.
+func createSBOMConfig(goSymbols bool) *syft.CreateSBOMConfig {
+	cfg := syft.DefaultCreateSBOMConfig()
+	if goSymbols {
+		cfg = cfg.WithPackagesConfig(cfg.Packages.WithGolangConfig(
+			cfg.Packages.Golang.WithCaptureSymbols(cataloging.SymbolScopeAll)))
+	}
+	return cfg
 }
 
 // RunOnce discovers the current set of images of the given cluster and scans
@@ -751,7 +771,7 @@ func (s *Scanner) scanImage(ctx context.Context, imageRef string, pullSecrets []
 
 	// 1. syft: generate the SBOM (pulls the image from its registry using
 	//    the credentials above).
-	sbomCfg := syft.DefaultCreateSBOMConfig()
+	sbomCfg := createSBOMConfig(s.opts.GoSymbols)
 	packages, pkgContext, sbo, err := pkg.Provide(imageRef, pkg.ProviderConfig{
 		SyftProviderConfig: pkg.SyftProviderConfig{
 			SBOMOptions: sbomCfg,

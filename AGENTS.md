@@ -252,7 +252,14 @@
   `--go-main-module-pseudo-versions` (env `GO_MAIN_MODULE_PSEUDO_VERSIONS`,
   default `false`; liga a comparação do main module Go com pseudo-versão
   no matcher golang — sem a flag esses pacotes são pulados e expostos
-  como `unevaluatedPackages` por imagem no SPA/API),
+  como `unevaluatedPackages` por imagem no SPA/API), `--go-symbols` (env
+  `GO_SYMBOLS`, default `true`; captura símbolos de função de binários Go
+  (pclntab) no SBOM do syft — `CaptureSymbols=all`, o mesmo que o grype
+  CLI — para o matcher golang casar em granularidade de função em vez de
+  módulo, reduzindo falsos positivos em módulos Go; `false` economiza
+  tempo/memória. O warning do grype de binários sem símbolos é colapsado
+  em uma linha por scan com contagem — `finishScanStats` +
+  `grypelog.go`),
   `--concurrency`,
   `--scan-timeout`, `--platform`, `--keep-sbom`, `--ecr-auth`, `--gcp-auth`
   (GKE Workload Identity), `--azure-auth` (Entra Workload ID),
@@ -473,4 +480,7 @@
   chart (`serviceAccount.annotations`, `podLabels` — somados ao
   selector — e `podAnnotations`, com exemplos de IRSA/GKE/Entra no
   README do chart), single source of truth dos manifests (`deploy/`
-  gerado do chart via `make manifests` + gate de CI, ADR-0006).)
+  gerado do chart via `make manifests` + gate de CI, ADR-0006),
+  captura de símbolos de binários Go (`--go-symbols`, default true —
+  matcher golang em granularidade de função; warning agregado por scan
+  com contagem).)

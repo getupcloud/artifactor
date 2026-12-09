@@ -132,7 +132,12 @@
   PrometheusRule, SCC do OpenShift, ConfigMap do CA do banco e
   imagePullSecret opcionais; valores em `values.yaml`, helpers
   `_helpers.tpl`, nomes via `fullnameOverride`/`nameOverride`; `appVersion`
-  acompanha o `VERSION` do Makefile). Pod roda com root filesystem
+  acompanha o `VERSION` do Makefile). Pull secret da imagem: valor
+  `imagePullSecrets` (lista de `{name}` de Secrets **já existentes** no
+  namespace — recomendado, sem credenciais nos values) e/ou
+  `imagePullSecret.*` (o chart cria o Secret do `dockerconfigjson`, em
+  texto puro no release); o Deployment referencia a união deduplicada
+  (helper `artifactor.imagePullSecretNames`). Pod roda com root filesystem
   read-only + `runAsGroup` 65532; o espaço gravável são os emptyDirs
   `/data` (DB + histórico, `sizeLimit` 8Gi — `persistence.data.sizeLimit`)
   e `/tmp` (`TMPDIR=/tmp`, `sizeLimit` 4Gi — `persistence.tmp.sizeLimit`;

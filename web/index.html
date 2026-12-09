@@ -549,7 +549,7 @@ tr.expand-row:hover td { background: var(--bg); }
       </label>
       <label title="Minimum EPSS probability: chance of exploitation in the next 30 days, in percent">
         EPSS ≥
-        <input type="number" id="epss-filter" min="0" max="100" step="1" placeholder="0–100">
+        <input type="number" id="epss-filter" min="0" max="100" step="10" placeholder="0–100">
       </label>
       <label class="ns" title="Show only CVEs affecting workloads in this namespace">
         Namespace
@@ -1061,7 +1061,10 @@ function buildCVEsParams() {
   if ($("fixed-filter").checked) params.set("fixed", "1");
   if ($("kev-filter").checked) params.set("kev", "1");
   const epssPct = parseFloat($("epss-filter").value);
-  if (!isNaN(epssPct) && epssPct > 0) params.set("epssMin", String(epssPct / 100));
+  if (!isNaN(epssPct)) {
+    const epssMin = Math.min(1, Math.max(0, epssPct / 100));
+    if (epssMin > 0) params.set("epssMin", String(epssMin));
+  }
   // chips start all "on"; clicking one turns that severity OFF (excluded)
   if (state.sevFilter.size) params.set("exclude", [...state.sevFilter].join(","));
   return params;
@@ -1852,7 +1855,16 @@ $("cve-filter").oninput = () => { clearTimeout(debounce); debounce = setTimeout(
 $("vex-filter").onchange = loadCVEs;
 $("fixed-filter").onchange = loadCVEs;
 $("kev-filter").onchange = loadCVEs;
-$("epss-filter").oninput = () => { clearTimeout(debounce); debounce = setTimeout(loadCVEs, 250); };
+$("epss-filter").oninput = () => {
+  const el = $("epss-filter");
+  const v = parseFloat(el.value);
+  if (!isNaN(v)) {
+    if (v < 0) el.value = "0";
+    else if (v > 100) el.value = "100";
+  }
+  clearTimeout(debounce);
+  debounce = setTimeout(loadCVEs, 250);
+};
 $("namespace-filter").onchange = loadCVEs;
 $("named-vuln-filter").onchange = loadCVEs;
 

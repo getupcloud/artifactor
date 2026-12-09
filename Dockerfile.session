@@ -11,8 +11,9 @@
 # the CI manifests job — needed by `make manifests`), the grype CLI
 # (v0.121.0, matching the embedded library pinned in go.mod), the DeepSeek
 # Code CLI (@qingj/deepseekcode, exposed as `deepseek`), python3 + pip
-# (needed by the security-guidance plugin hooks) and the security-guidance
-# plugin itself (shipped in /session/plugins, loaded via `--plugin-dir` by
+# (needed by the security-guidance plugin hooks and by the graphify skill's
+# python helpers), the security-guidance plugin and the graphify skill
+# (both shipped in /session/plugins, loaded via `--plugin-dir` by
 # `make start-session`). Everything ships inside the image — the session has
 # no dependencies on the host toolchain.
 #
@@ -104,6 +105,22 @@ RUN curl -fsSL "https://codeload.github.com/anthropics/claude-plugins-official/t
     && mkdir -p /session/plugins \
     && mv "/tmp/claude-plugins-official-${SECURITY_GUIDANCE_PLUGIN_SHA}/plugins/security-guidance" /session/plugins/ \
     && rm -rf /tmp/plugins.tar.gz "/tmp/claude-plugins-official-${SECURITY_GUIDANCE_PLUGIN_SHA}"
+
+# graphify skill (Graphify-Labs/graphify) — the /graphify skill that maps the
+# repo into a knowledge graph (graphify-out/graph.json + graph.html +
+# GRAPH_REPORT.md) and keeps it updated via a git post-commit hook
+# (`graphify hook install`). The pip CLI (graphifyy) provides the python
+# helpers the skill drives and the hook command; the SKILL.md ships under
+# /session/plugins (loaded via `--plugin-dir`, see `make start-session`),
+# pinned to the v0.9.128 release tag.
+ARG GRAPHIFY_VERSION=0.9.128
+ARG GRAPHIFY_REF=v0.9.128
+RUN pip3 install --no-cache-dir --break-system-packages "graphifyy==${GRAPHIFY_VERSION}" openai \
+    && mkdir -p /session/plugins/graphify/.claude-plugin /session/plugins/graphify/skills/graphify \
+    && printf '%s\n' "{\"name\":\"graphify\",\"description\":\"Turn any folder (code, docs, papers, images) into a navigable knowledge graph with community detection and an honest audit trail\",\"version\":\"${GRAPHIFY_VERSION}\",\"author\":{\"name\":\"Graphify Labs\"}}" \
+         > /session/plugins/graphify/.claude-plugin/plugin.json \
+    && curl -fsSL "https://raw.githubusercontent.com/Graphify-Labs/graphify/${GRAPHIFY_REF}/skills/graphify/SKILL.md" \
+         -o /session/plugins/graphify/skills/graphify/SKILL.md
 
 # The session context travels with the image (the live repo copy is mounted
 # at /workspace by `make start-session`).

@@ -238,6 +238,13 @@
   `SESSION.md` como contexto inicial; carrega o plugin security-guidance via
   `--plugin-dir`; repo montado em /workspace; sem dependências do host;
   `DEEPSEEK ?= deepseek`).
+- Graphify (mapa do repo em `graphify-out/`: graph.json/graph.html/
+  GRAPH_REPORT.md; skill `/graphify`; o hook post-commit instalado por
+  `graphify hook install` atualiza o mapa a cada commit). O harness da
+  sessão exporta `DEEPSEEK_BASE_URL` apontando para o endpoint
+  Anthropic-format (`.../anthropic`), incompatível com o cliente OpenAI
+  do graphify — rodar o mapeamento com:
+  `DEEPSEEK_BASE_URL=https://api.deepseek.com GRAPHIFY_DEEPSEEK_MODEL=$DEEPSEEK_MODEL graphify extract /workspace --backend deepseek`
 
 ## 5. Referência de CLI (scan é o subcomando padrão)
 

@@ -13,3 +13,7 @@ grype-db/
 history/
 scan.html
 vex/
+graphify-out/
+.graphify*.json
+.graphify*.txt
+.local/

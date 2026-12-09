@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -58,5 +59,46 @@ func TestScanAlpineIntegration(t *testing.T) {
 	}
 	for _, c := range result.Cves[:limit] {
 		t.Logf("  %-18s %-9s %-20s %s", c.ID, c.Severity, c.PackageName, c.PackageVersion)
+	}
+}
+
+// TestScanGoSymbolsIntegration scans a Go-heavy public image twice — with
+// and without Go symbol capture — and logs the CVE counts for comparison
+// (issue #30: symbol capture is expected to reduce Go-module matches that
+// never call the vulnerable function).
+//
+//	go test -tags integration -run TestScanGoSymbols -v ./internal/scanner
+func TestScanGoSymbolsIntegration(t *testing.T) {
+	dbDir := os.Getenv("CIS_TEST_DB_DIR")
+	if dbDir == "" {
+		t.Skip("set CIS_TEST_DB_DIR to run the integration test")
+	}
+
+	provider, status, err := NewProvider(DBOptions{Root: dbDir, AppVersion: "test"})
+	if err != nil {
+		t.Fatalf("provider: %v (status: %+v)", err, status)
+	}
+
+	for _, enabled := range []bool{true, false} {
+		store := NewStore()
+		s := New(Options{
+			Provider:  provider,
+			KeepSBOM:  true,
+			Platform:  "linux/amd64",
+			Timeout:   5 * time.Minute,
+			Store:     store,
+			GoSymbols: enabled,
+		})
+
+		start := time.Now()
+		result := s.scanImage(context.Background(), "golang:1.25-alpine", nil)
+		if result.Status != StatusScanned {
+			t.Fatalf("go-symbols=%v: scan status = %s: %s", enabled, result.Status, result.Error)
+		}
+		var ms runtime.MemStats
+		runtime.ReadMemStats(&ms)
+		t.Logf("go-symbols=%v: distro=%s artifacts=%d cves=%d unevaluated=%d sbom_bytes=%d in %s (heap_alloc=%dMiB)",
+			enabled, result.Distro, len(result.Artifacts), len(result.Cves),
+			len(result.Unevaluated), len(result.SBOM), time.Since(start).Round(time.Second), ms.HeapAlloc>>20)
 	}
 }

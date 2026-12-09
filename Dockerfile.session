@@ -6,7 +6,7 @@
 # and carries the repo's session bootstrap file (SESSION.md), used to start a
 # new DeepSeek Coder session that continues the development.
 #
-# Tools included: Go 1.27, build-base (make + gcc), git, bash, curl, jq,
+# Tools included: Go 1.27.4, build-base (make + gcc), git, bash, curl, jq,
 # kubectl (v1.37.x, matching client-go v0.37.1), helm (v3.19.4, pinned to
 # the CI manifests job — needed by `make manifests`), the grype CLI
 # (v0.121.0, matching the embedded library pinned in go.mod), the DeepSeek
@@ -20,7 +20,9 @@
 #                                --build-arg GID=$(id -g) -f Dockerfile.session .)
 # Run:    make start-session
 
-FROM golang:1.27-alpine
+# Pinned to the go.mod toolchain floor (stdlib CVE fixes): the session
+# builds with the same Go patch as CI.
+FROM golang:1.27.4-alpine
 
 ARG UID=1000
 ARG GID=1000

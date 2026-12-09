@@ -23,7 +23,8 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: "1.27"
+          # pinned to the go.mod toolchain floor (stdlib CVE fixes)
+          go-version: "1.27.4"
           cache: true
 
       # The integration tests are behind the `integration` build tag, so the

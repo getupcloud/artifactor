@@ -61,6 +61,28 @@ func TestControllerRef(t *testing.T) {
 	}
 }
 
+func TestNamespaces(t *testing.T) {
+	cs := fake.NewSimpleClientset(
+		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "zulu"}},
+		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "alpha"}},
+		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "kube-system"}},
+	)
+	c := &Client{cs: cs}
+	got, err := c.Namespaces(context.Background())
+	if err != nil {
+		t.Fatalf("Namespaces: %v", err)
+	}
+	want := []string{"alpha", "kube-system", "zulu"}
+	if len(got) != len(want) {
+		t.Fatalf("Namespaces = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("Namespaces = %v, want %v", got, want)
+		}
+	}
+}
+
 func TestDiscoverNamespaceFilter(t *testing.T) {
 	pod := func(name, ns, image string) *corev1.Pod {
 		return &corev1.Pod{

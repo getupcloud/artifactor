@@ -1138,6 +1138,155 @@ func doJSON(t *testing.T, h http.Handler, method, path string, body any) (*httpt
 	return rec, out
 }
 
+func TestClusterNamespaces(t *testing.T) {
+	srv, store := testServer(t)
+	mgr := clusters.New()
+	if err := mgr.AddStartup("default", "kubeconfig", nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	srv.opts.Clusters = mgr
+	srv.opts.Namespaces = []string{"a", "b"} // CLI --namespace a,b
+	h := srv.Handler()
+
+	// GET lists exactly the CLI namespaces (no cluster access needed)
+	rec, out := doJSON(t, h, http.MethodGet, "/api/clusters/namespaces", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET namespaces -> %d: %s", rec.Code, rec.Body.String())
+	}
+	names, _ := out["namespaces"].([]any)
+	if len(names) != 2 || names[0] != "a" || names[1] != "b" {
+		t.Fatalf("namespaces = %v, want [a b]", names)
+	}
+
+	// POST selects a subset (deduped, order kept) and clears the store
+	rec, _ = doJSON(t, h, http.MethodPost, "/api/clusters/namespace", map[string]any{"names": []string{"b", "a", "b"}})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST namespace -> %d: %s", rec.Code, rec.Body.String())
+	}
+	if got := mgr.SelectedNamespaces(); len(got) != 2 || got[0] != "b" || got[1] != "a" {
+		t.Errorf("SelectedNamespaces = %v, want [b a]", got)
+	}
+	if len(store.Summaries()) != 0 {
+		t.Error("namespace select did not clear the store")
+	}
+
+	// GET reflects the selection
+	rec, out = doJSON(t, h, http.MethodGet, "/api/clusters/namespaces", nil)
+	sel, _ := out["selected"].([]any)
+	if len(sel) != 2 || sel[0] != "b" || sel[1] != "a" {
+		t.Errorf("selected = %v", sel)
+	}
+
+	// a namespace outside the flag is rejected
+	rec, _ = doJSON(t, h, http.MethodPost, "/api/clusters/namespace", map[string]any{"names": []string{"zzz"}})
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("out-of-flag namespace -> %d, want 400", rec.Code)
+	}
+
+	// empty selection = all namespaces
+	rec, _ = doJSON(t, h, http.MethodPost, "/api/clusters/namespace", map[string]any{"names": []string{}})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST empty namespace -> %d: %s", rec.Code, rec.Body.String())
+	}
+	if got := mgr.SelectedNamespaces(); len(got) != 0 {
+		t.Errorf("SelectedNamespaces = %v, want empty", got)
+	}
+
+	// without the CLI list and without a cluster client, the listing is 503
+	srv.opts.Namespaces = nil
+	rec, _ = doJSON(t, h, http.MethodGet, "/api/clusters/namespaces", nil)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Errorf("GET namespaces without client -> %d, want 503", rec.Code)
+	}
+	rec, _ = doJSON(t, h, http.MethodPost, "/api/clusters/namespace", map[string]any{"names": []string{"a"}})
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Errorf("POST namespace without client -> %d, want 503", rec.Code)
+	}
+}
+
+func TestClusterNamespacesListsCluster(t *testing.T) {
+	srv, _ := testServer(t)
+	mgr := clusters.New()
+	if err := mgr.AddStartup("default", "kubeconfig", nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	srv.opts.Clusters = mgr
+	// no --namespace flag: the listing must come from the cluster (injected)
+	srv.opts.ListClusterNamespaces = func(ctx context.Context) ([]string, error) {
+		return []string{"kube-system", "prod", "staging"}, nil
+	}
+	h := srv.Handler()
+
+	rec, out := doJSON(t, h, http.MethodGet, "/api/clusters/namespaces", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET namespaces -> %d: %s", rec.Code, rec.Body.String())
+	}
+	names, _ := out["namespaces"].([]any)
+	if len(names) != 3 || names[0] != "kube-system" || names[1] != "prod" || names[2] != "staging" {
+		t.Fatalf("namespaces = %v, want the cluster list", names)
+	}
+
+	// selecting one of them works without the CLI flag
+	rec, _ = doJSON(t, h, http.MethodPost, "/api/clusters/namespace", map[string]any{"names": []string{"prod"}})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST namespace -> %d: %s", rec.Code, rec.Body.String())
+	}
+	if got := mgr.SelectedNamespaces(); len(got) != 1 || got[0] != "prod" {
+		t.Errorf("SelectedNamespaces = %v, want [prod]", got)
+	}
+}
+
+func TestClusterNamespacesViaKubeconfig(t *testing.T) {
+	// End-to-end: a kubeconfig pointing at a fake Kubernetes API server that
+	// serves /api/v1/namespaces — the exact path of a user whose kubeconfig
+	// can list namespaces (no --namespace flag involved).
+	apiMux := http.NewServeMux()
+	apiMux.HandleFunc("/api/v1/namespaces", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"kind":"NamespaceList","apiVersion":"v1","metadata":{"resourceVersion":"1"},"items":[`+
+			`{"metadata":{"name":"kube-system"}},`+
+			`{"metadata":{"name":"prod"}},`+
+			`{"metadata":{"name":"staging"}}]}`)
+	})
+	fakeAPI := httptest.NewServer(apiMux)
+	defer fakeAPI.Close()
+
+	kubeconfig := fmt.Sprintf(`apiVersion: v1
+kind: Config
+clusters:
+- name: test-cluster
+  cluster:
+    server: %s
+contexts:
+- name: test-context
+  context:
+    cluster: test-cluster
+    user: test-user
+current-context: test-context
+users:
+- name: test-user
+  user:
+    token: abc123
+`, fakeAPI.URL)
+
+	srv, _ := testServer(t)
+	mgr := clusters.New()
+	if err := mgr.Add("prod-cluster", kubeconfig); err != nil {
+		t.Fatal(err)
+	}
+	srv.opts.Clusters = mgr
+	h := srv.Handler()
+
+	rec, out := doJSON(t, h, http.MethodGet, "/api/clusters/namespaces", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET namespaces -> %d: %s", rec.Code, rec.Body.String())
+	}
+	names, _ := out["namespaces"].([]any)
+	if len(names) != 3 || names[0] != "kube-system" || names[1] != "prod" || names[2] != "staging" {
+		t.Fatalf("namespaces = %v, want the kubeconfig cluster list", names)
+	}
+}
+
 func TestClustersListAndAdd(t *testing.T) {
 	srv, _ := testServer(t)
 	mgr := clusters.New()

@@ -669,7 +669,9 @@ func createSBOMConfig(goSymbols bool) *syft.CreateSBOMConfig {
 
 // RunOnce discovers the current set of images of the given cluster and scans
 // all of them. client is nil in --from-sbom mode (which does not use it).
-func (s *Scanner) RunOnce(ctx context.Context, client *k8s.Client) error {
+// namespaces restricts the discovery to the given namespaces; nil/empty
+// falls back to the Options.Namespaces CLI default (empty = all namespaces).
+func (s *Scanner) RunOnce(ctx context.Context, client *k8s.Client, namespaces []string) error {
 	// Return freed pages to the OS after the run: the Go runtime tends to
 	// hold onto heap it no longer needs, which looks like a leak in RSS.
 	defer debug.FreeOSMemory()
@@ -680,10 +682,13 @@ func (s *Scanner) RunOnce(ctx context.Context, client *k8s.Client) error {
 	if client == nil {
 		return errors.New("no cluster selected")
 	}
+	if len(namespaces) == 0 {
+		namespaces = s.opts.Namespaces
+	}
 
 	start := time.Now()
 	s.opts.Store.SetDiscovering(true)
-	disc, err := client.Discover(ctx, s.opts.Namespaces, s.opts.LabelSelector)
+	disc, err := client.Discover(ctx, namespaces, s.opts.LabelSelector)
 	s.opts.Store.SetDiscovering(false)
 	if err != nil {
 		return fmt.Errorf("discover images: %w", err)

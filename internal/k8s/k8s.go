@@ -210,6 +210,22 @@ func (c *Client) replicaSetOwners(ctx context.Context, namespaces []string) (map
 	return owners, nil
 }
 
+// Namespaces lists the namespaces of the cluster (sorted). Service accounts
+// without cluster-wide namespace permissions (e.g. the namespaced RBAC
+// mode) get an error from the API server; callers degrade gracefully.
+func (c *Client) Namespaces(ctx context.Context) ([]string, error) {
+	list, err := c.cs.CoreV1().Namespaces().List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("list namespaces: %w", err)
+	}
+	out := make([]string, 0, len(list.Items))
+	for i := range list.Items {
+		out = append(out, list.Items[i].Name)
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
 // namespaceSet builds a lookup set from a namespace list.
 func namespaceSet(namespaces []string) map[string]struct{} {
 	if len(namespaces) == 0 {

@@ -58,6 +58,14 @@ type Options struct {
 	// Clusters is the cluster registry the scan endpoint targets (nil in
 	// exports and tests, where no live scanning happens).
 	Clusters *clusters.Manager
+	// Namespaces is the CLI --namespace list: it constrains the namespace
+	// selector (the offered namespaces) and the effective scan restriction
+	// when the selector is "All namespaces".
+	Namespaces []string
+	// ListClusterNamespaces lists the namespaces of the selected cluster for
+	// the UI selector; nil falls back to the registry's client (the real
+	// Kubernetes listing). Tests inject a fake.
+	ListClusterNamespaces func(ctx context.Context) ([]string, error)
 	// Optional context shown in the report title and status payload.
 	CustomerName string
 	ClusterName  string
@@ -167,6 +175,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/clusters/{name}", s.handleRemoveCluster)
 	mux.HandleFunc("POST /api/clusters/select", s.handleSelectCluster)
 	mux.HandleFunc("POST /api/clusters/{name}/context", s.handleSetClusterContext)
+	mux.HandleFunc("GET /api/clusters/namespaces", s.handleClusterNamespaces)
+	mux.HandleFunc("POST /api/clusters/namespace", s.handleSelectNamespaces)
 	mux.HandleFunc("GET /api/export", s.handleExport)
 	mux.HandleFunc("POST /api/scan", s.handleScan)
 	mux.HandleFunc("POST /api/scan/cancel", s.handleCancelScan)
@@ -178,10 +188,20 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/vex/{name}", s.handleRemoveVex)
 	mux.HandleFunc("GET /api/vex/{name}", s.handleVexDownload)
 	mux.HandleFunc("GET /", s.handleSPA)
+	var h http.Handler = mux
 	if s.opts.AccessLog {
-		return AccessLog(mux)
+		h = AccessLog(mux)
 	}
-	return mux
+	return debugLog(h)
+}
+
+// debugLog logs one debug line at the entry of every request handler
+// (complementing the optional access log, which logs the completion).
+func debugLog(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		logx.Debugf("http: %s %s from %s", r.Method, r.URL.Path, r.RemoteAddr)
+		next.ServeHTTP(w, r)
+	})
 }
 
 // AccessLog wraps next with a middleware that logs one line per request
@@ -942,6 +962,100 @@ func (s *Server) handleSetClusterContext(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, map[string]string{"status": "context set"})
 }
 
+// availableNamespaces returns the namespaces the UI selector may offer: the
+// cluster's namespaces intersected with the CLI --namespace list. With a
+// non-empty CLI list the cluster is not queried at all (the flag already
+// restricts the scan, so it is the whole choice set).
+func (s *Server) availableNamespaces() ([]string, error) {
+	if len(s.opts.Namespaces) > 0 {
+		return append([]string(nil), s.opts.Namespaces...), nil
+	}
+	if s.opts.Clusters == nil {
+		return nil, errors.New("cluster management not available")
+	}
+	if kc := s.opts.Clusters.RedactedKubeconfig(s.opts.Clusters.SelectedName()); kc != "" {
+		for _, line := range strings.Split(kc, "\n") {
+			logx.Debugf("namespace selector: kubeconfig: %s", line)
+		}
+	} else {
+		logx.Debugf("namespace selector: cluster %q has no kubeconfig (in-cluster mode)", s.opts.Clusters.SelectedName())
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if s.opts.ListClusterNamespaces != nil {
+		return s.opts.ListClusterNamespaces(ctx)
+	}
+	client, err := s.opts.Clusters.SelectedClient()
+	if err != nil {
+		return nil, err
+	}
+	return client.Namespaces(ctx)
+}
+
+// GET /api/clusters/namespaces returns the namespaces the selector offers
+// (the cluster's namespaces intersected with --namespace) and the current
+// selection. 503 when the listing fails (the SPA falls back to "All").
+func (s *Server) handleClusterNamespaces(w http.ResponseWriter, r *http.Request) {
+	names, err := s.availableNamespaces()
+	if err != nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error()})
+		return
+	}
+	selected := []string{}
+	if s.opts.Clusters != nil {
+		selected = s.opts.Clusters.SelectedNamespaces()
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"namespaces": names, "selected": selected})
+}
+
+// selectNamespacesRequest is the body of POST /api/clusters/namespace.
+type selectNamespacesRequest struct {
+	Names []string `json:"names"`
+}
+
+// POST /api/clusters/namespace selects the namespaces the next scan is
+// limited to (empty = all) and drops the current results (they belong to
+// the previous scope). Every name must be in the available list (cluster
+// namespaces ∩ --namespace), so the selection never escapes the flag.
+func (s *Server) handleSelectNamespaces(w http.ResponseWriter, r *http.Request) {
+	if s.opts.Clusters == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "cluster management not available"})
+		return
+	}
+	var req selectNamespacesRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body: " + err.Error()})
+		return
+	}
+	names, err := s.availableNamespaces()
+	if err != nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error()})
+		return
+	}
+	allowed := map[string]bool{}
+	for _, n := range names {
+		allowed[n] = true
+	}
+	seen := map[string]bool{}
+	validated := make([]string, 0, len(req.Names))
+	for _, n := range req.Names {
+		if !allowed[n] {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": fmt.Sprintf("namespace %q is not available for the selected cluster", n)})
+			return
+		}
+		if !seen[n] {
+			seen[n] = true
+			validated = append(validated, n)
+		}
+	}
+	if err := s.opts.Clusters.SelectNamespaces(validated); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	s.opts.Store.SetImages(nil)
+	writeJSON(w, http.StatusOK, map[string]string{"status": "namespaces set"})
+}
+
 // exportSnapshot is the data embedded in an exported report.
 type exportSnapshot struct {
 	GeneratedAt      time.Time           `json:"generatedAt"`
@@ -1145,6 +1259,12 @@ func (s *Server) handleScan(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// the namespace restriction of this scan: the selector's selection, or
+	// the CLI --namespace list when "All namespaces" is selected
+	var namespaces []string
+	if s.opts.Clusters != nil {
+		namespaces = s.opts.Clusters.ScanNamespaces(s.opts.Namespaces)
+	}
 	scanCtx, cancel := context.WithCancel(context.Background())
 	if !s.opts.Store.TryStartScan(cancel) {
 		cancel()
@@ -1153,7 +1273,7 @@ func (s *Server) handleScan(w http.ResponseWriter, r *http.Request) {
 	}
 	go func() {
 		defer cancel()
-		err := s.opts.Scanner.RunOnce(scanCtx, client)
+		err := s.opts.Scanner.RunOnce(scanCtx, client, namespaces)
 		s.opts.Store.FinishScan(scanner.ScanResult(err))
 		if err != nil && err != context.Canceled {
 			s.opts.Store.SetDBError(err.Error())

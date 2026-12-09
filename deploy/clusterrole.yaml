@@ -22,6 +22,10 @@ rules:
   - apiGroups: [""]
     resources: ["secrets"]
     verbs: ["get"]
+  # to list the namespaces offered by the scan-target selector in the SPA
+  - apiGroups: [""]
+    resources: ["namespaces"]
+    verbs: ["get", "list"]
   # to resolve the ReplicaSet -> Deployment owner chain of pods
   - apiGroups: ["apps"]
     resources: ["replicasets"]

@@ -400,6 +400,7 @@ func runScanCmd(args []string) {
 		SPA:          spaHTML,
 		NamesJSON:    namesJSON,
 		Clusters:     mgr,
+		Namespaces:   namespaces,
 		Mode:         mode,
 		K8sErr:       k8sErr,
 		Insecure:     *insecure,
@@ -558,7 +559,7 @@ func runScanCmd(args []string) {
 		}
 		go func() {
 			defer cancel()
-			err := sc.RunOnce(scanCtx, client)
+			err := sc.RunOnce(scanCtx, client, mgr.ScanNamespaces(namespaces))
 			store.FinishScan(scanner.ScanResult(err))
 			if err != nil && err != context.Canceled {
 				logx.Errorf("scan run failed: %v", err)
@@ -736,7 +737,7 @@ func runExport(ctx context.Context, req exportRequest, dbDir string, dbUpdate bo
 	} else {
 		logx.Infof("scanning all cluster images ...")
 	}
-	if err := sc.RunOnce(ctx, k8sClient); err != nil && err != context.Canceled {
+	if err := sc.RunOnce(ctx, k8sClient, nil); err != nil && err != context.Canceled {
 		return err
 	}
 

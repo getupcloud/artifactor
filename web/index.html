@@ -80,6 +80,25 @@ button.secondary { background: var(--panel2); border: 1px solid var(--border); c
   border-radius: 6px; padding: 6px 10px; font-size: 13px; min-width: 170px; max-width: 340px;
 }
 .clusterbar select:disabled { opacity: .5; }
+.ns-label { font-size: 12px; color: var(--muted); display: flex; flex-direction: column; gap: 4px; }
+.ns-picker { position: relative; display: inline-block; }
+#ns-btn { min-width: 150px; text-align: left; padding: 6px 10px; font-size: 13px; }
+.ns-panel {
+  display: none; position: absolute; top: calc(100% + 4px); left: 0; z-index: 20;
+  background: var(--panel); border: 1px solid var(--border); border-radius: 8px;
+  padding: 10px; min-width: 240px; max-width: 340px;
+  flex-direction: column; gap: 8px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, .4);
+}
+.ns-panel.show { display: flex; }
+/* .clusterbar label (column) must not win over the option rows */
+.ns-panel .ns-opt {
+  display: flex; flex-direction: row; align-items: center; gap: 6px;
+  font-size: 12.5px; color: var(--text); cursor: pointer; word-break: break-all;
+}
+.ns-list { display: flex; flex-direction: column; gap: 4px; max-height: 220px; overflow-y: auto; }
+.ns-actions { display: flex; justify-content: flex-end; }
+.ns-panel .hint { font-size: 12px; color: #ffb3b5; word-break: break-word; }
 button.danger { background: var(--err); }
 .modal-overlay {
   position: fixed; inset: 0; background: rgba(8,11,15,.7);
@@ -386,6 +405,18 @@ tr.expand-row:hover td { background: var(--bg); }
       <label id="context-label">Context
         <select id="context-select"></select>
       </label>
+      <span class="ns-label" id="ns-label" title="Limit the scan to the selected namespaces">
+        Namespace
+        <span class="ns-picker" id="ns-picker">
+          <button class="secondary" id="ns-btn" title="Limit the scan to the selected namespaces">All namespaces</button>
+          <span class="ns-panel" id="ns-panel">
+            <label class="ns-opt"><input type="checkbox" id="ns-all"> All namespaces</label>
+            <span class="ns-list" id="ns-list"></span>
+            <span class="ns-actions"><button class="secondary" id="ns-apply">Apply</button></span>
+            <span class="hint" id="ns-error"></span>
+          </span>
+        </span>
+      </span>
       <button class="secondary" id="add-cluster-btn" title="Add a cluster by pasting its kubeconfig">+ Add cluster</button>
       <button class="secondary" id="remove-cluster-btn" title="Remove the selected cluster">Remove</button>
       <span class="hint" id="cluster-error"></span>
@@ -795,6 +826,9 @@ const state = {
   loaded: false,       // first CVE load finished (scan button enabled from here on)
   clusters: [],        // /api/clusters entries ([] hides the cluster bar)
   selectedCluster: "", // name of the cluster the scan targets
+  nsNames: [],         // namespaces the selector offers (cluster ∩ --namespace)
+  nsSelected: [],      // namespaces the next scan is limited to ([] = all)
+  nsLoadedKey: "",     // cluster|context key of the last namespaces fetch
   vexFiles: [],        // uploaded VEX documents (name/format/summary)
   selectedVex: "",     // selected document in the VEX dialog
   historyName: "",     // loaded history scan entry ("" = live data)
@@ -928,6 +962,7 @@ async function refreshStatus() {
     // shown data is frozen)
     $("cluster-select").disabled = scanning || !!historyData;
     $("context-select").disabled = scanning || !!historyData;
+    $("ns-btn").disabled = scanning || !!historyData;
     $("add-cluster-btn").disabled = scanning || !!historyData;
     $("remove-cluster-btn").disabled = scanning || !!historyData;
     $("add-vex-btn").disabled = !!historyData;
@@ -1795,6 +1830,7 @@ async function loadClusters() {
   sel.value = list.some((c) => c.name === keep) ? keep : state.selectedCluster;
   state.selectedCluster = sel.value;
   renderContextSelect();
+  loadNsPicker();
 }
 
 // renderContextSelect fills the context selector with the contexts of the
@@ -1823,6 +1859,114 @@ function renderContextSelect() {
   ctxSel.value = cluster.currentContext || cluster.contexts[0];
 }
 
+// loadNsPicker refreshes the namespace picker from /api/clusters/namespaces.
+// The listing only happens when the cluster/context selection changed since
+// the last fetch (the periodic poll must not hit the cluster API).
+async function loadNsPicker() {
+  if (SNAPSHOT) return;
+  const cluster = state.clusters.find((c) => c.name === state.selectedCluster);
+  const ctx = (cluster && cluster.currentContext) ||
+    (cluster && cluster.contexts && cluster.contexts[0]) || "";
+  const key = (state.selectedCluster || "") + "|" + ctx;
+  if (key === state.nsLoadedKey) return;
+  state.nsLoadedKey = key;
+  // the selection belongs to the previous cluster/context
+  state.nsSelected = [];
+  state.nsNames = [];
+  renderNsPicker();
+  let data;
+  try { data = await api("/api/clusters/namespaces"); }
+  catch (e) {
+    $("ns-error").textContent = e && e.message ? "Could not list namespaces: " + e.message : "";
+    return;
+  }
+  const names = data.namespaces || [];
+  state.nsNames = names;
+  state.nsSelected = (data.selected || []).filter((n) => names.includes(n));
+  renderNsPicker();
+}
+
+// renderNsPicker fills the checkbox panel and updates the button label.
+function renderNsPicker() {
+  const btn = $("ns-btn");
+  const all = state.nsSelected.length === 0;
+  btn.textContent = all
+    ? "All namespaces"
+    : (state.nsSelected.length === 1 ? state.nsSelected[0] : state.nsSelected.length + " namespaces");
+  btn.title = "Limit the scan to the selected namespaces" + (all ? "" : ": " + state.nsSelected.join(", "));
+  $("ns-all").checked = all;
+  $("ns-error").textContent = "";
+  const list = $("ns-list");
+  list.innerHTML = "";
+  for (const name of state.nsNames) {
+    const label = document.createElement("label");
+    label.className = "ns-opt";
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.value = name;
+    cb.checked = state.nsSelected.includes(name);
+    cb.onchange = () => {
+      if (cb.checked) $("ns-all").checked = false;
+      else if (!list.querySelector("input:checked")) $("ns-all").checked = true;
+    };
+    label.appendChild(cb);
+    label.appendChild(document.createTextNode(name));
+    list.appendChild(label);
+  }
+  if (!state.nsNames.length) {
+    const empty = document.createElement("span");
+    empty.className = "hint";
+    empty.style.color = "var(--muted)";
+    empty.textContent = "No namespaces available";
+    list.appendChild(empty);
+  }
+}
+
+$("ns-btn").onclick = (ev) => {
+  ev.stopPropagation();
+  const panel = $("ns-panel");
+  const opening = !panel.classList.contains("show");
+  panel.classList.toggle("show");
+  // the previous listing failed or came back empty: retry it now (the
+  // periodic poll deliberately does not re-list)
+  if (opening && !state.nsNames.length) {
+    state.nsLoadedKey = "";
+    loadNsPicker();
+  }
+};
+
+// clicking outside the picker closes its panel
+document.addEventListener("click", (ev) => {
+  if (!$("ns-picker").contains(ev.target)) $("ns-panel").classList.remove("show");
+});
+
+$("ns-all").onchange = () => {
+  if ($("ns-all").checked) {
+    $("ns-list").querySelectorAll("input").forEach((cb) => { cb.checked = false; });
+  }
+};
+
+$("ns-apply").onclick = async () => {
+  const names = Array.from($("ns-list").querySelectorAll("input:checked")).map((cb) => cb.value);
+  try {
+    const res = await fetch("/api/clusters/namespace", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ names }),
+    });
+    if (!res.ok) {
+      $("ns-error").textContent = await errorText(res);
+      return;
+    }
+  } catch (e) { return; }
+  state.nsSelected = names;
+  state.selected = "";
+  expanded.clear();
+  renderNsPicker();
+  $("ns-panel").classList.remove("show");
+  poll();
+};
+
 // selectCluster switches the scan target; the server drops the results of
 // the previous cluster, so the whole view refreshes.
 async function selectCluster(name) {
@@ -1843,6 +1987,7 @@ async function selectCluster(name) {
   state.selected = "";
   expanded.clear();
   renderContextSelect();
+  loadNsPicker();
   poll();
 }
 

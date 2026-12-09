@@ -47,6 +47,10 @@ type Manager struct {
 	entries  map[string]*Entry
 	order    []string
 	selected string
+	// nsSelected are the namespaces the next scan is limited to (nil/empty
+	// = all). They belong to the selected cluster/context: Select/SetContext
+	// reset them.
+	nsSelected []string
 }
 
 // New returns an empty Manager.
@@ -135,11 +139,13 @@ func (m *Manager) Remove(name string) error {
 	}
 	if m.selected == name {
 		m.selected = m.order[0]
+		m.nsSelected = nil
 	}
 	return nil
 }
 
-// Select makes name the active cluster for scans.
+// Select makes name the active cluster for scans. The namespace selection
+// belongs to the previous cluster and is reset.
 func (m *Manager) Select(name string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -147,11 +153,13 @@ func (m *Manager) Select(name string) error {
 		return fmt.Errorf("cluster %q not found", name)
 	}
 	m.selected = name
+	m.nsSelected = nil
 	return nil
 }
 
 // SetContext switches the context used for a cluster, rebuilding its client
-// with the new context. On failure the previous client is kept.
+// with the new context. On failure the previous client is kept. The
+// namespace selection belongs to the previous context and is reset.
 func (m *Manager) SetContext(name, context string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -168,6 +176,9 @@ func (m *Manager) SetContext(name, context string) error {
 	}
 	e.client = client
 	e.currentContext = context
+	if m.selected == name {
+		m.nsSelected = nil
+	}
 	return nil
 }
 
@@ -206,6 +217,40 @@ func (m *Manager) SelectedName() string {
 	return m.selected
 }
 
+// SelectNamespaces limits the next scans to the given namespaces of the
+// selected cluster (empty = all namespaces). The caller validates the names
+// against the cluster's namespaces (intersected with the CLI --namespace
+// list).
+func (m *Manager) SelectNamespaces(names []string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.selected == "" {
+		return errors.New("no cluster selected")
+	}
+	m.nsSelected = append([]string(nil), names...)
+	return nil
+}
+
+// SelectedNamespaces returns the namespaces the next scans are limited to
+// (nil/empty = all namespaces).
+func (m *Manager) SelectedNamespaces() []string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return append([]string(nil), m.nsSelected...)
+}
+
+// ScanNamespaces returns the namespace restriction of the next scan: the
+// selected namespaces when set, otherwise the CLI list (empty = all). The
+// selected namespaces are validated against the CLI list by the caller, so
+// they can never escape the flag.
+func (m *Manager) ScanNamespaces(cli []string) []string {
+	ns := m.SelectedNamespaces()
+	if len(ns) > 0 {
+		return ns
+	}
+	return cli
+}
+
 // Selected returns the Info of the selected cluster, or nil when the manager
 // is empty.
 func (m *Manager) Selected() *Info {
@@ -225,6 +270,44 @@ func (m *Manager) List() []Info {
 		}
 	}
 	return out
+}
+
+// RedactedKubeconfig returns the kubeconfig contents of a cluster with the
+// credential values replaced by "REDACTED" (for debug logs — never the raw
+// contents). Empty for unknown clusters or clusters without a kubeconfig
+// (in-cluster mode).
+func (m *Manager) RedactedKubeconfig(name string) string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	e, ok := m.entries[name]
+	if !ok || len(e.kubeconfig) == 0 {
+		return ""
+	}
+	return redactKubeconfig(e.kubeconfig)
+}
+
+// kubeconfigSecretKeys are the kubeconfig fields whose values are redacted
+// from debug output.
+var kubeconfigSecretKeys = []string{
+	"client-certificate-data", "client-key-data", "token", "password",
+	"access-token", "id-token", "refresh-token", "client-secret",
+}
+
+// redactKubeconfig blanks the values of credential fields line by line,
+// keeping the field names (so the structure remains visible).
+func redactKubeconfig(raw []byte) string {
+	lines := strings.Split(string(raw), "\n")
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		for _, key := range kubeconfigSecretKeys {
+			if strings.HasPrefix(trimmed, key+":") {
+				if idx := strings.Index(line, ":"); idx >= 0 {
+					lines[i] = line[:idx+1] + " REDACTED"
+				}
+			}
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 // infoLocked projects an entry (nil for unknown names). The caller holds the

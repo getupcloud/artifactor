@@ -15,6 +15,9 @@ release gets a section below; notable features are added to the
 - Highest CVSS base score column next to EPSS (sortable in the live
   table and snapshot) and a CVSS vector-codes legend dialog in the CVE
   detail
+- Namespace picker in the cluster bar: multi-select that limits the
+  scan to the chosen namespaces (intersected with `--namespace`;
+  reset on cluster/context switch; `namespaces` get/list RBAC)
 - KEV and EPSS exploit-prioritization data: fields on CVEs, API filters
   (`kev`, `epssMin`) and `epss` sort, CSV columns, KEV badge/EPSS column
   and filters in the SPA, `kev` label on `artifactor_image_vulnerabilities`

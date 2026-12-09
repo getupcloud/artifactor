@@ -44,9 +44,17 @@
   kubeconfig).
 - `internal/clusters/` — registro de clusters em memória para o SPA
   (cluster do startup + kubeconfigs colados na UI; o conteúdo dos
-  kubeconfigs nunca sai do processo).
+  kubeconfigs nunca sai do processo) + a seleção de **namespaces**
+  (`SelectNamespaces`/`SelectedNamespaces`/`ScanNamespaces` — o
+  conjunto selecionado limita o próximo scan; vazio = lista do
+  `--namespace`; reset ao trocar cluster/context).
 - `internal/api/` — servidor HTTP, endpoints JSON, exports HTML/CSV/SBOM;
-  endpoints `/api/clusters` (list/add/remove/select/context),
+  endpoints `/api/clusters` (list/add/remove/select/context/namespaces —
+  `GET /api/clusters/namespaces` lista os namespaces do cluster
+  selecionado intersectados com `--namespace` e `POST
+  /api/clusters/namespace` seleciona o conjunto que limita o scan,
+  limpando os resultados; o ClusterRole do chart ganhou
+  `namespaces` get/list no scope cluster),
   `/api/cves-page` (tabela de CVEs paginada: mesmos filtros de
   `/api/cves` + `page`/`pageSize`/`sort`/`dir`, clamp na última página,
   `{rows,total,page,pageSize}`; sort em cve/severity/package/version/
@@ -266,7 +274,9 @@
   VEX sobre os **matches crus guardados por imagem** (sem pull, sem DB,
   sem refazer SBOM); diálogo com resumo, seleção, copy (Ctrl+C), download
   e remove. Arquivos enviados ficam só em memória (+ temp file).
-- Discovery/scan: `--namespace a,b`, `--label-selector <sel>` (filtra os
+- Discovery/scan: `--namespace a,b` (env `NAMESPACE`; além de limitar o
+  discovery, restringe o seletor de namespaces da UI — a seleção nunca
+  escapa da flag), `--label-selector <sel>` (filtra os
   pods do discovery por label selector do Kubernetes; vazio = todos),
   `--scan-interval`, `--scan-on-start` (dispara um scan assim que o banco
   grype fica pronto; default `false` no CLI e `true` no deployment/chart —
@@ -528,4 +538,7 @@
   label `kev` em `artifactor_image_vulnerabilities` +
   `prometheusRule.kevOnly`, issue #29), CVSS e origem da severidade
   nas CVEs (`cvss`/`severitySource` no API/CSV/UI + seção "How
-  severity is chosen" nos READMEs, issue #41).)
+  severity is chosen" nos READMEs, issue #41), seletor de namespaces
+  na cluster bar — picker multi-select que limita o scan aos
+  namespaces escolhidos (intersecção com `--namespace`; reset ao
+  trocar cluster/context; `namespaces` get/list no ClusterRole).)

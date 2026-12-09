@@ -121,7 +121,12 @@
   vulnerabilidades nomeadas (fallback embutido, refresh do GitHub).
 - `deploy/` — namespace/SA/RBAC/deployment/service + templates
   (`dbca.yaml.tmpl`, `openshift.yaml.tmpl`, `imagepullsecret.yaml.tmpl`,
-  `servicemonitor.yaml.tmpl`, `prometheusrule.yaml.tmpl`).
+  `servicemonitor.yaml.tmpl`, `prometheusrule.yaml.tmpl`). **Gerado** do
+  chart (fonte única de verdade, ADR-0006) por `make manifests`
+  (`scripts/generate-manifests.sh`, helm): não editar à mão — o CI falha
+  com output desatualizado. Os labels do caminho `install` são os do
+  chart (`app.kubernetes.io/*`); o selector do Deployment é imutável,
+  então uma instalação existente não faz upgrade in-place.
 - `chart/artifactor/` — Helm chart com os mesmos recursos do `install`
   (SA/ClusterRole/ClusterRoleBinding/Deployment/Service + ServiceMonitor,
   PrometheusRule, SCC do OpenShift, ConfigMap do CA do banco e
@@ -192,6 +197,9 @@
 - `make test` = `go test -race -count=1 ./...` (sempre `-count=1`: o cache do
   Go pode repetir falhas velhas; `-race` iguala o local ao CI).
 - `make vet` — rodar também `go vet -tags integration ./...`.
+- `make manifests` — regenera `deploy/` do chart (requer helm; o CI falha
+  se o output commitado estiver desatualizado); `make bump` roda o
+  manifests e commita `deploy/` junto.
 - `make docker-build` = `goreleaser release --clean --snapshot` (o Makefile
   exporta `IS_LATEST ?= false`; os templates do goreleaser FALHAM se a env
   `IS_LATEST` não existir).
@@ -207,7 +215,8 @@
   Banco grype cacheado em `/tmp/artifactor-direct-test` (v6.1.10, ~3,2GB,
   morre no reset).
 - Sessões: `make build-session` (container dev, usuário do host — com Go,
-  make/gcc, git, curl, jq, kubectl v1.37, grype CLI v0.121.0, python3 + pip
+  make/gcc, git, curl, jq, kubectl v1.37, helm v3.19.4 (pinado ao job
+  `manifests` do CI), grype CLI v0.121.0, python3 + pip
   e o CLI DeepSeek Code `@qingj/deepseekcode` instalado dentro da imagem,
   exposto como `deepseek`, além do plugin security-guidance em
   /session/plugins) e `make start-session` (sessão DeepSeek Coder com
@@ -463,4 +472,5 @@
   `ArtifactorRegistryErrors`/`ArtifactorDown`, workload identity no
   chart (`serviceAccount.annotations`, `podLabels` — somados ao
   selector — e `podAnnotations`, com exemplos de IRSA/GKE/Entra no
-  README do chart).)
+  README do chart), single source of truth dos manifests (`deploy/`
+  gerado do chart via `make manifests` + gate de CI, ADR-0006).)

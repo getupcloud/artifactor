@@ -89,7 +89,8 @@ internal/scanner/           syft (SBOM) + grype (CVE) as libraries; in-memory st
 internal/api/               JSON API + serves the SPA
 web/index.html              SPA (vanilla JS, no build)
 deploy/                     namespace, SA, ClusterRole(Binding), Deployment, Service
-chart/artifactor/           Helm chart (same resources as `artifactor install`)
+                            (generated from the chart by `make manifests` — do not edit)
+chart/artifactor/           Helm chart (same resources as `artifactor install`, single source of truth)
 Dockerfile / Makefile       image build and automation
 ```
 

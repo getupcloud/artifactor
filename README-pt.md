@@ -79,6 +79,30 @@ my-cluster/
 
 > **Atenção**: o scan puxa as imagens **do registry** (não do runtime do nó). O Pod precisa de acesso de rede aos registries — imagens em registries inacessíveis aparecem com status `error` na UI.
 
+## Como a severidade é escolhida
+
+Cada CVE carrega uma severidade, o(s) vetor(es) CVSS por trás dela e uma
+**origem da severidade**. A regra, do grype:
+
+1. a **severidade do vendor** do registro vence quando existe
+   (advisories de distro, GitHub…);
+2. quando o registro não tem severidade de vendor, a severidade é
+   **derivada do score base CVSS** (NVD).
+
+CVEs de módulos Go são o caso comum da segunda regra: os advisories Go
+não trazem severidade de vendor, então o artifactor os reporta com a
+severidade CVSS do NVD (ex.: CVSS 9.1 → `critical`). Ferramentas como o
+Trivy reportam esses casos como `UNKNOWN` — é por isso que as contagens
+de severidade divergem entre artifactor e Trivy em imagens com muito Go
+(kube-apiserver, etcd, …).
+
+A severidade exibida não muda — ela é documentada: expandir a linha da
+CVE na SPA mostra as entradas CVSS e a origem da severidade; a API
+(`/api/cves`, `/api/cves-page`) expõe `cvss`
+(`[{source, version, vector, baseScore}]`) e `severitySource`
+(`{namespace, fromCvss}`), e o CSV ganha as colunas `CVSS`, `Severity
+Source` e `Severity From CVSS`.
+
 ## Estrutura
 
 ```

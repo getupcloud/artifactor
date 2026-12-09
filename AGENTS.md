@@ -59,7 +59,13 @@
   `/api/vex` (a list inclui os docs `--vex` do
   startup + uploads; add/remove/download de uploads e download dos docs do
   startup — os do startup não são removíveis pela UI; add/remove
-  reprocessa as CVEs sem rescan).
+  reprocessa as CVEs sem rescan). Cada CVE expõe `cvss` (vetores
+  `{source,version,vector,baseScore}` do registro casado, com fallback
+  para o registro NVD relacionado) e `severitySource`
+  (`{namespace,fromCvss}` — de onde a severidade veio; severidade de
+  vendor vence, senão deriva do score CVSS; matches normalizados pelo
+  grype para a CVE do NVD e o scheme `SeveritySchemeCVSS` do handle v6
+  são a ground truth); sem labels novos de métricas (issue #41).
 - `internal/vex/` — registro em memória dos documentos VEX enviados pela UI
   (temp file por doc para o processador do grype ler, resumo OpenVEX/CSAF).
 - `internal/metrics/` — endpoint Prometheus `GET /metrics` em listen separado
@@ -394,6 +400,8 @@
   <mateus.caruccio@getupcloud.com>) nem o remote origin.
 - Não commitar artefatos locais não rastreados. Os arquivos rastreados
   são definidos externamente, sempre pelo usuario.
+- **NÃO commitar automaticamente após implementar um issue** — o commit
+  só acontece quando o usuário pedir explicitamente.
 - **CHANGELOG.md**: cada feature notável entra na seção `[Unreleased]`
   assim que é implementada (correções cosméticas não são listadas); no
   release, a seção vira a versão nova com a data.
@@ -511,4 +519,6 @@
   `epssPercentile` do metadata do grype; badge/coluna/filtros no SPA e
   no snapshot; filtros `kev=1`/`epssMin` e sort `epss` na API/CSV;
   label `kev` em `artifactor_image_vulnerabilities` +
-  `prometheusRule.kevOnly`, issue #29).)
+  `prometheusRule.kevOnly`, issue #29), CVSS e origem da severidade
+  nas CVEs (`cvss`/`severitySource` no API/CSV/UI + seção "How
+  severity is chosen" nos READMEs, issue #41).)

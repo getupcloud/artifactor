@@ -8,6 +8,10 @@ release gets a section below; notable features are added to the
 
 ### Added
 
+- CVSS and severity source per CVE: `cvss` vectors (with NVD fallback)
+  and `severitySource` (namespace + derived-from-CVSS flag) in the API,
+  CSV and CVE detail view; READMEs document the vendor-severity-first /
+  CVSS-fallback rule and the Trivy count divergence (#41)
 - KEV and EPSS exploit-prioritization data: fields on CVEs, API filters
   (`kev`, `epssMin`) and `epss` sort, CSV columns, KEV badge/EPSS column
   and filters in the SPA, `kev` label on `artifactor_image_vulnerabilities`

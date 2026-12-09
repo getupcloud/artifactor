@@ -56,6 +56,11 @@ func (s *Scanner) finishScanStats(start time.Time, images, bytes int64) {
 		(time.Duration(stats.AvgSecPerImg * float64(time.Second))).Round(10*time.Millisecond),
 		formatBytes(stats.Bytes),
 		formatBytes(int64(stats.BytesPerSec)))
+	// the per-image grype warning about Go binaries without function symbols
+	// is collapsed into one line per scan (see grypelog.go).
+	if n := takeMissingGoSymbolsWarnings(); n > 0 {
+		logx.Warnf("go binary packages without function symbols in %d image(s)/SBOM(s): go vulnerability matching fell back to module granularity and may report false positives", n)
+	}
 	for _, rs := range stats.Registries {
 		if rs.Errors > 0 {
 			logx.Warnf("registry %s: %d/%d access error(s) (%.0f%%)", rs.Registry, rs.Errors, rs.Total, rs.ErrorRate*100)

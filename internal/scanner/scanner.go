@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/anchore/grype/grype"
+	dbv6 "github.com/anchore/grype/grype/db/v6"
 	"github.com/anchore/grype/grype/match"
 	"github.com/anchore/grype/grype/matcher"
 	"github.com/anchore/grype/grype/matcher/dpkg"
@@ -73,6 +74,24 @@ type CVEArtifactLocation struct {
 	Kind string `json:"kind,omitempty"`
 }
 
+// CvssEntry is one CVSS vector with its base score, as stored in the grype
+// vulnerability DB.
+type CvssEntry struct {
+	Source    string  `json:"source,omitempty"`
+	Version   string  `json:"version,omitempty"`
+	Vector    string  `json:"vector,omitempty"`
+	BaseScore float64 `json:"baseScore,omitempty"`
+}
+
+// SeveritySource identifies the grype namespace that provided a CVE's
+// severity and whether it was derived from a CVSS score: vendor severities
+// come as strings (CHMLN), and records without one fall back to the
+// interpretation of the CVSS score.
+type SeveritySource struct {
+	Namespace string `json:"namespace,omitempty"`
+	FromCVSS  bool   `json:"fromCvss,omitempty"`
+}
+
 // CVE is a vulnerability found by grype on a package of an image.
 type CVE struct {
 	ID             string   `json:"id"`
@@ -99,6 +118,11 @@ type CVE struct {
 	KEV            bool    `json:"kev,omitempty"`
 	EPSS           float64 `json:"epss,omitempty"`
 	EPSSPercentile float64 `json:"epssPercentile,omitempty"`
+	// Cvss lists the CVSS vectors behind the CVE (from the matched record,
+	// plus the related NVD record when the primary one has none);
+	// SeveritySource documents where the severity came from.
+	Cvss           []CvssEntry     `json:"cvss,omitempty"`
+	SeveritySource *SeveritySource `json:"severitySource,omitempty"`
 }
 
 // UnevaluatedPackage is a package that the CVE matchers did not evaluate:
@@ -914,7 +938,7 @@ func (s *Scanner) matchCVEs(ctx context.Context, packages []pkg.Package, pkgCont
 	if err != nil {
 		return nil, nil, fmt.Errorf("grype: %w", err)
 	}
-	cves, err := applyVex(matches, pkgContext, s.currentVexDocs())
+	cves, err := applyVex(matches, pkgContext, s.currentVexDocs(), s.vulnMetadataLookup(provider))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -927,11 +951,12 @@ func (s *Scanner) matchCVEs(ctx context.Context, packages []pkg.Package, pkgCont
 // set changes (files uploaded or removed via the UI).
 func (s *Scanner) ReprocessVex() error {
 	docs := s.currentVexDocs()
+	lookup := s.vulnMetadataLookup(s.Provider())
 	for _, res := range s.opts.Store.Snapshot("") {
 		if res.matches == nil {
 			continue
 		}
-		cves, err := applyVex(res.matches, res.pkgContext, docs)
+		cves, err := applyVex(res.matches, res.pkgContext, docs, lookup)
 		if err != nil {
 			return err
 		}
@@ -940,16 +965,39 @@ func (s *Scanner) ReprocessVex() error {
 	return nil
 }
 
+// vulnMetadataLookup resolves the metadata of related vulnerability records
+// from the DB, cached per reference for the lifetime of a scan (or VEX
+// reprocessing). Failures and missing records return nil silently: the CVSS
+// fallback is best-effort presentation data.
+func (s *Scanner) vulnMetadataLookup(provider vulnerability.Provider) vulnMetadataLookup {
+	if provider == nil {
+		return nil
+	}
+	cache := map[string]*vulnerability.Metadata{}
+	return func(ref vulnerability.Reference) *vulnerability.Metadata {
+		key := ref.ID + "|" + ref.Namespace
+		if md, ok := cache[key]; ok {
+			return md
+		}
+		md, err := provider.VulnerabilityMetadata(ref) //nolint:staticcheck // deprecated, but the only public metadata lookup
+		if err != nil {
+			md = nil
+		}
+		cache[key] = md
+		return md
+	}
+}
+
 // applyVex applies the VEX documents to the matches: matches ignored by a
 // document (not_affected/fixed) are kept in the CVE list, marked with
 // their VEX status and the name of the document that ignored them (one
 // processor per document, applied in a chain — the grype library does not
 // expose the per-document origin when all documents are processed
 // together).
-func applyVex(matches *match.Matches, pkgContext pkg.Context, docs []VexDoc) ([]CVE, error) {
+func applyVex(matches *match.Matches, pkgContext pkg.Context, docs []VexDoc, lookup vulnMetadataLookup) ([]CVE, error) {
 	cves := []CVE{}
 	for _, m := range matches.Sorted() {
-		cves = append(cves, cveFromMatch(m))
+		cves = append(cves, cveFromMatch(m, lookup))
 	}
 	remaining := matches
 	for _, doc := range docs {
@@ -963,7 +1011,7 @@ func applyVex(matches *match.Matches, pkgContext pkg.Context, docs []VexDoc) ([]
 			return nil, fmt.Errorf("vex: %w", err)
 		}
 		for _, im := range ignored {
-			c := cveFromMatch(im.Match)
+			c := cveFromMatch(im.Match, lookup)
 			if len(im.AppliedIgnoreRules) > 0 {
 				c.VexStatus = im.AppliedIgnoreRules[0].VexStatus
 			}
@@ -974,8 +1022,12 @@ func applyVex(matches *match.Matches, pkgContext pkg.Context, docs []VexDoc) ([]
 	return cves, nil
 }
 
+// vulnMetadataLookup resolves the metadata of a related vulnerability
+// record (cached by the caller); nil disables the related-record fallback.
+type vulnMetadataLookup func(ref vulnerability.Reference) *vulnerability.Metadata
+
 // cveFromMatch projects one grype match into the API-facing CVE struct.
-func cveFromMatch(m match.Match) CVE {
+func cveFromMatch(m match.Match, lookup vulnMetadataLookup) CVE {
 	c := CVE{
 		ID:             m.Vulnerability.ID,
 		PackageName:    m.Package.Name,
@@ -996,10 +1048,110 @@ func cveFromMatch(m match.Match) CVE {
 			c.EPSS = md.EPSS[0].EPSS
 			c.EPSSPercentile = md.EPSS[0].Percentile
 		}
+		c.Cvss = cvssEntries(m, md, lookup)
+		if c.Severity != "unknown" {
+			c.SeveritySource = severitySourceOf(m, md)
+		}
 	} else {
 		c.Severity = "unknown"
 	}
 	return c
+}
+
+// cvssEntries collects the CVSS vectors of a match: the matched record's
+// own entries, or — when it has none — the first related record (e.g. the
+// NVD CVE record referenced by a distro advisory, which shares the CVE ID
+// under the nvd:cpe namespace) that carries CVSS.
+func cvssEntries(m match.Match, md *vulnerability.Metadata, lookup vulnMetadataLookup) []CvssEntry {
+	if entries := cvssFromMetadata(md); len(entries) > 0 {
+		return entries
+	}
+	if lookup == nil {
+		return nil
+	}
+	seen := map[string]struct{}{}
+	for _, ref := range m.Vulnerability.RelatedVulnerabilities {
+		key := ref.ID + "|" + ref.Namespace
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		if entries := cvssFromMetadata(lookup(ref)); len(entries) > 0 {
+			return entries
+		}
+	}
+	return nil
+}
+
+// cvssFromMetadata converts the grype CVSS records of a metadata into the
+// API-facing entries (source, version, vector, base score).
+func cvssFromMetadata(md *vulnerability.Metadata) []CvssEntry {
+	if md == nil {
+		return nil
+	}
+	entries := make([]CvssEntry, 0, len(md.Cvss))
+	for _, c := range md.Cvss {
+		entries = append(entries, CvssEntry{
+			Source:    c.Source,
+			Version:   c.Version,
+			Vector:    c.Vector,
+			BaseScore: c.Metrics.BaseScore,
+		})
+	}
+	return entries
+}
+
+// severitySourceOf documents where the severity of a match came from: the
+// grype namespace of the record that provided it and whether it was derived
+// from a CVSS score instead of a vendor severity string.
+func severitySourceOf(m match.Match, md *vulnerability.Metadata) *SeveritySource {
+	namespace := md.Namespace
+	if namespace == "" {
+		namespace = m.Vulnerability.Namespace
+	}
+	if namespace == "" {
+		return nil
+	}
+	return &SeveritySource{
+		Namespace: namespace,
+		FromCVSS:  severityFromCVSS(m, md),
+	}
+}
+
+// severityFromCVSS reports whether the match's severity was derived from a
+// CVSS score. The grype DB keeps, per record, a rank-ordered severity list;
+// the severity shown is the first entry — a vendor string (CHMLN) or, when
+// the record has none, the interpretation of the CVSS score. The scheme of
+// that first entry is the ground truth, read from the handle grype embeds
+// in the match reference. Normalized matches (grype NormalizeByCVE swapped
+// the matched ID for the related CVE record) have no handle for the
+// effective record; their CVE record comes from NVD, whose severities are
+// CVSS-only.
+func severityFromCVSS(m match.Match, md *vulnerability.Metadata) bool {
+	if normalizedByCVE(m) {
+		return len(md.Cvss) > 0
+	}
+	if h, ok := m.Vulnerability.Internal.(*dbv6.VulnerabilityHandle); ok && h.BlobValue != nil && len(h.BlobValue.Severities) > 0 {
+		return h.BlobValue.Severities[0].Scheme == dbv6.SeveritySchemeCVSS
+	}
+	// no handle available (fixtures, non-v6 providers): NVD records carry
+	// only CVSS severities, the other namespaces lead with vendor strings
+	return strings.HasPrefix(m.Vulnerability.Namespace, "nvd:") && len(md.Cvss) > 0
+}
+
+// normalizedByCVE reports whether grype's NormalizeByCVE replaced the
+// matched vulnerability with its related CVE record: the matched ID was not
+// a CVE and no related reference keeps the current ID.
+func normalizedByCVE(m match.Match) bool {
+	if !strings.HasPrefix(strings.ToLower(m.Vulnerability.ID), "cve-") {
+		return false
+	}
+	for _, ref := range m.Vulnerability.RelatedVulnerabilities {
+		if ref.ID == m.Vulnerability.ID {
+			return false
+		}
+	}
+	return len(m.Vulnerability.RelatedVulnerabilities) > 0
 }
 
 // packageLocations returns the readable paths of a package in the image

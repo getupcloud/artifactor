@@ -1,0 +1,276 @@
+# Changelog
+
+All notable changes to artifactor are documented in this file. Each
+release gets a section below; notable features are added to the
+[Unreleased] section as they land (cosmetic fixes are not listed).
+
+## [Unreleased]
+
+### Added
+
+- KEV and EPSS exploit-prioritization data: fields on CVEs, API filters
+  (`kev`, `epssMin`) and `epss` sort, CSV columns, KEV badge/EPSS column
+  and filters in the SPA, `kev` label on `artifactor_image_vulnerabilities`
+  and `prometheusRule.kevOnly` (#29)
+- Self-health metrics (`artifactor_scan_runs_total`,
+  `artifactor_scan_duration_seconds`, `artifactor_image_scan_errors_total`,
+  `artifactor_grype_db_update_failures_total`, build info, Go/process
+  collectors) and meta-alerts (`ArtifactorNoRecentScan`,
+  `ArtifactorGrypeDBStale`, `ArtifactorRegistryErrors`, `ArtifactorDown`)
+- CVE counts per severity/fix/KEV (`artifactor_image_vulnerabilities`)
+  with optional per-CVE detail (`--metrics-cve-detail`); VEX-suppressed
+  CVEs excluded from the alert series
+- Go binary symbol capture for function-level matching (`--go-symbols`);
+  unevaluated main-module pseudo-versions surfaced per image
+- Distroless static production image (CVE-free base), Go toolchain 1.27.4
+  and a grype gate on the published image (#33)
+- Helm chart: `imagePullSecrets` referencing existing Secrets,
+  namespaced RBAC mode (`rbac.scope=namespaced`), read-only root
+  filesystem with emptyDir size limits and ephemeral-storage accounting
+- `--scan-on-start` for the first scan as soon as the grype DB is ready
+- `deploy/` manifests generated from the Helm chart (single source of
+  truth, CI gate) (#25)
+
+## [0.7.1] - 2026-11-26
+
+### Added
+
+- Scan history with CVE trend chart in the SPA
+- Helm chart in `chart/artifactor/` with the same resources as `install`
+
+## [0.7.0] - 2026-11-24
+
+### Added
+
+- Affected artifact PURL/locations in CVE details (expansion block,
+  CSV columns, grype JSON export)
+- Manual vulnerability DB update from the UI (ignores the 2h TTL)
+
+### Changed
+
+- Scan cancellation now tracks a `canceled` status and a `cancelling`
+  flag
+
+## [0.6.3] - 2026-11-22
+
+### Added
+
+- CVE pagination and column sorting in the SPA, API and exports
+- Dialog with per-image scan errors in the SPA
+
+## [0.6.1] - 2026-11-20
+
+### Added
+
+- `--label-selector` to filter the discovery pods
+- `--access-log` for the SPA/API and metrics servers
+
+## [0.6.0] - 2026-11-20
+
+### Added
+
+- VEX document support (`--vex`, OpenVEX/CSAF) with badge and filter in
+  the SPA
+- GKE Workload Identity (`--gcp-auth`) and Microsoft Entra Workload ID
+  (`--azure-auth`) registry authentication
+
+## [0.5.2] - 2026-11-19
+
+### Changed
+
+- READMEs reorganized by language (en/pt/es) with a monitoring guide
+
+## [0.5.1] - 2026-11-19
+
+### Added
+
+- Cluster management in the SPA (add/select/remove clusters from pasted
+  kubeconfigs; in memory only)
+- Scan cancellation from the web UI
+- Auto-open of the SPA in the browser on local scans
+- Prometheus metrics export (`--metrics-listen`) with
+  namespace/kind/object labels per workload
+- Prometheus alert rules for high/critical CVEs
+- Status line while the vulnerability DB is updating and backend
+  connection error status
+- HTTP access log on the SPA, API and metrics servers
+
+## [0.4.7] - 2026-11-17
+
+### Fixed
+
+- In-cluster default image tag left empty by `make bump`
+
+## [0.4.6] - 2026-11-17
+
+### Added
+
+- Startup update check with self-update to the latest GitHub release
+- Pod termination reason shown when the in-cluster scan fails
+
+## [0.4.5] - 2026-11-04
+
+### Added
+
+- `--in-cluster-keep` to keep the pod and ConfigMap after the scan
+
+### Fixed
+
+- In-cluster log tail resumed by line number (robust with the
+  `[customer/cluster]` prefix)
+
+## [0.4.4] - 2026-11-04
+
+### Added
+
+- `--in-cluster-resources` to override the scan pod requests/limits
+
+## [0.4.3] - 2026-11-03
+
+### Changed
+
+- Dev session image ships ripgrep and the security-guidance plugin
+
+## [0.4.2] - 2026-11-02
+
+### Added
+
+- Dev session container (`make build-session`/`start-session`) and
+  standardized agent knowledge files (AGENTS.md, ADRs, specs)
+
+## [0.4.1] - 2026-11-02
+
+### Added
+
+- `[customer/cluster]` prefix on every log line
+- Per-registry access error rates in the log, SPA and HTML report
+
+## [0.4.0] - 2026-10-31
+
+### Added
+
+- `scan --in-cluster`: one-shot pod with the same flags, log polling
+  and report download via exec
+- `--image-pull-policy` for the scan pod
+- Repo-relative `file:line` in every log line
+
+## [0.3.0] - 2026-10-30
+
+### Added
+
+- `--grype-db-direct-download` (net/http download of the `.tar.zst`
+  database)
+- Fail-fast when the grype DB is unavailable and the download fails
+
+## [0.2.4] - 2026-10-30
+
+### Added
+
+- Scan stats in the log and the HTML report
+- `install`/`uninstall --dry-run`
+
+### Changed
+
+- Uninstall keeps the namespace
+
+## [0.2.3] - 2026-10-29
+
+### Added
+
+- grype DB download progress and failure logging
+
+## [0.2.2] - 2026-10-29
+
+### Added
+
+- DB CA ConfigMap mounted at `/etc/artifactor/ca`
+- Global `--log-level` flag
+
+## [0.2.1] - 2026-10-29
+
+### Added
+
+- `--db-ca-cert` and `--insecure-skip-tls`
+- `install --openshift` (SCC + RBAC manifests)
+- `install --namespace`, `--customer-name` and `--cluster-name`
+
+## [0.2.0] - 2026-10-29
+
+### Added
+
+- `--from-sbom` (grype-only scan of local SBOMs, no cluster)
+- Periodic vulnerability DB refresh
+- Chunked export data and SPA loading state
+
+## [0.1.1] - 2026-10-28
+
+### Added
+
+- CSV export and `--open` to open the exported report
+
+## [0.1.0] - 2026-10-27
+
+### Added
+
+- `--customer-name`/`--cluster-name` (report title and log prefix)
+
+## [0.0.10] - 2026-10-27
+
+### Added
+
+- Named vulnerabilities list fetched from GitHub at startup
+  (`web/names.json` fallback)
+- `make bump` updates VERSION and the deployment image tag
+
+## [0.0.7] - 2026-10-27
+
+### Added
+
+- Named vulnerabilities selector and multiple space-separated CVE IDs
+  in the filter
+
+### Changed
+
+- No scan on startup; `--scan-interval` defaults to 0 (on demand)
+
+## [0.0.6] - 2026-10-27
+
+### Added
+
+- OS memory released after each scan and optional SBOM retention
+- Memory-release integration test for repeated scans
+
+## [0.0.4] - 2026-10-27
+
+### Changed
+
+- EC2 IMDS fallback disabled in the deployment
+
+## [0.0.3] - 2026-10-27
+
+### Added
+
+- Chips to toggle image list visibility (Scanned/Errors/Scanning)
+
+## [0.0.2] - 2026-10-27
+
+### Added
+
+- `install`/`uninstall` subcommands (`--dump`) and `--image-token-env`
+  (imagePullSecret from GH_TOKEN/GITHUB_TOKEN)
+- AWS ECR authentication via IRSA when no pull secret matches
+- `scan` as the default subcommand
+
+### Changed
+
+- `:latest` image tag only for the newest release
+
+## [0.0.1] - 2026-10-27
+
+Initial release:
+
+- SPA with severity, namespace and fixed-only filters; single-file HTML
+  report export; per-image SBOM and grype JSON exports
+- Multi-arch Docker image (linux/amd64+arm64) built with GoReleaser,
+  pushed to ghcr.io; CI build/push and manual release workflows;
+  GHCR auth via GHCR_PAT with GITHUB_TOKEN fallback

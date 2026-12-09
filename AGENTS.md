@@ -394,6 +394,9 @@
   <mateus.caruccio@getupcloud.com>) nem o remote origin.
 - Não commitar artefatos locais não rastreados. Os arquivos rastreados
   são definidos externamente, sempre pelo usuario.
+- **CHANGELOG.md**: cada feature notável entra na seção `[Unreleased]`
+  assim que é implementada (correções cosméticas não são listadas); no
+  release, a seção vira a versão nova com a data.
 
 ## 9. Imagens Docker (conhecimento)
 

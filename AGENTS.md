@@ -139,7 +139,12 @@
   (ClusterRole só com pods/replicasets + `Role`/`RoleBinding` por
   namespace de `rbac.namespaces` com get em serviceaccounts/secrets,
   env `NAMESPACE=<lista>`; lista vazia falha o render — template
-  `role.yaml`).
+  `role.yaml`). Workload identity das nuvens via valores:
+  `serviceAccount.annotations` (IRSA `eks.amazonaws.com/role-arn`, GKE
+  `iam.gke.io/gcp-service-account`, Entra
+  `azure.workload.identity/client-id`), `podLabels` (somado aos selector
+  labels — Entra exige `azure.workload.identity/use: "true"`) e
+  `podAnnotations`; exemplos no README do chart.
 - `.goreleaser.yaml`, `Makefile`, `Dockerfile` (imagem de produção),
   `Dockerfile.session` (container de sessão: `make build-session`),
   `SESSION.md` (bootstrap de sessão — aponta para este arquivo),
@@ -455,4 +460,7 @@
   `artifactor_grype_db_built_timestamp_seconds` e
   `artifactor_grype_db_update_failures_total`) + meta-alertas
   `ArtifactorNoRecentScan`/`ArtifactorGrypeDBStale`/
-  `ArtifactorRegistryErrors`/`ArtifactorDown`.)
+  `ArtifactorRegistryErrors`/`ArtifactorDown`, workload identity no
+  chart (`serviceAccount.annotations`, `podLabels` — somados ao
+  selector — e `podAnnotations`, com exemplos de IRSA/GKE/Entra no
+  README do chart).)

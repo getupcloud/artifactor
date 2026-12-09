@@ -18,6 +18,19 @@ serviceAccount:
   create: true
   # -- Name of an existing ServiceAccount to use when create is false.
   name: ""
+  # -- Annotations added to the ServiceAccount — required by the cloud
+  # workload identities (AWS IRSA, GKE, Microsoft Entra); see the "Cloud
+  # registry authentication" section of the README.
+  annotations: {}
+
+# -- Extra labels added to the pod template, in addition to the selector
+# labels (do NOT override app.kubernetes.io/name or
+# app.kubernetes.io/instance: the Deployment selector is immutable and an
+# upgrade would fail). AKS Entra Workload ID requires
+# azure.workload.identity/use: "true" here.
+podLabels: {}
+# -- Annotations added to the pod template.
+podAnnotations: {}
 
 rbac:
   # -- RBAC mode: "cluster" keeps the current cluster-wide ClusterRole

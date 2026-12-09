@@ -45,6 +45,9 @@ kubectl port-forward -n artifactor svc/artifactor 8080:8080
 | `dbCaCert` | `""` | PEM CA of the grype DB server: creates the ConfigMap, mount and `DB_CA_CERT` |
 | `imagePullSecret.create` / `.dockerconfigjson` | `false` / `""` | dockerconfigjson Secret (plain JSON; base64-encoded by the chart) |
 | `openshift.enabled` | `false` | OpenShift SCC + RBAC (requires cluster-admin) |
+| `serviceAccount.annotations` | `{}` | annotations added to the ServiceAccount — required by the cloud workload identities (AWS IRSA, GKE, Microsoft Entra); see "Cloud registry authentication" |
+| `podLabels` | `{}` | extra labels added to the pod template **in addition to** the selector labels (do not override `app.kubernetes.io/name`/`instance`: the Deployment selector is immutable); AKS Entra Workload ID requires `azure.workload.identity/use: "true"` |
+| `podAnnotations` | `{}` | annotations added to the pod template |
 | `serviceMonitor.enabled` / `.interval` | `false` / `60s` | Prometheus Operator ServiceMonitor |
 | `metrics.cveDetail` | `false` | also export the per-CVE series (`artifactor_image_cve` and `artifactor_image_cve_vex_suppressed`) in `/metrics`; off by default — alerts and dashboards only need the aggregated `artifactor_image_vulnerabilities` counts, which have much lower cardinality |
 | `prometheusRule.enabled` | `false` | PrometheusRule with CVE alerts (one rule per severity) and self-health meta-alerts (no recent scan, stale DB, registry errors, endpoint down) |
@@ -122,6 +125,40 @@ ServiceAccounts, which requires `get` on `serviceaccounts` and `secrets`.
 # namespaced RBAC: only app1 and app2 pull secrets are readable
 helm install artifactor ./chart/artifactor -n artifactor --create-namespace \
   --set rbac.scope=namespaced --set 'rbac.namespaces={app1,app2}'
+```
+
+## Cloud registry authentication
+
+For private registries, artifactor authenticates with the cloud workload
+identity of the pod — AWS **IRSA** (ECR), **GKE Workload Identity**
+(`gcr.io` / `*.pkg.dev`) and Microsoft **Entra Workload ID** (ACR) — all
+enabled by default (`--ecr-auth`, `--gcp-auth`, `--azure-auth`). Each
+provider needs its annotations on the ServiceAccount (and, for AKS, a
+label on the pod):
+
+**AWS EKS (IRSA)** — annotate the ServiceAccount with the IAM role:
+
+```sh
+helm install artifactor ./chart/artifactor -n artifactor --create-namespace \
+  --set 'serviceAccount.annotations.eks\.amazonaws\.com/role-arn=arn:aws:iam::<account>:role/<name>'
+```
+
+**GKE Workload Identity** — bind the Kubernetes ServiceAccount to the
+Google service account:
+
+```sh
+helm install artifactor ./chart/artifactor -n artifactor --create-namespace \
+  --set 'serviceAccount.annotations.iam\.gke\.io/gcp-service-account=<gcp-sa>@<project>.iam.gserviceaccount.com'
+```
+
+**AKS Microsoft Entra Workload ID** — annotate the ServiceAccount with
+the client ID **and** label the pod (the AKS mutating webhook injects the
+`AZURE_*` environment variables automatically when both are present):
+
+```sh
+helm install artifactor ./chart/artifactor -n artifactor --create-namespace \
+  --set 'serviceAccount.annotations.azure\.workload\.identity/client-id=<client-id>' \
+  --set 'podLabels.azure\.workload\.identity/use=true'
 ```
 
 ## Upgrading the chart

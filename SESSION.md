@@ -12,7 +12,9 @@
 >   Spec Kit)
 > - **README.md** — documentação para humanos
 
-Após cada prompt finalizada, mostre o consumo de memoria atual do container
+Após cada prompt finalizada, mostre o consumo de memoria atual do container,
+lido do **cgroup v2** (`/sys/fs/cgroup/memory.current` + `memory.stat` — anon vs
+file cache), nunca de `free`/`/proc/meminfo` (que mostram a RAM do host)
 
 ## Como usar
 

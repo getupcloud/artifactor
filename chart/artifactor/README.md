@@ -62,6 +62,7 @@ kubectl port-forward -n artifactor svc/artifactor 8080:8080
 | `prometheusRule.enabled` | `false` | PrometheusRule with CVE alerts (one rule per severity) and self-health meta-alerts (no recent scan, stale DB, registry errors, endpoint down) |
 | `prometheusRule.severities` | `[critical, high]` | severities the alerts cover (one rule each) |
 | `prometheusRule.fixableOnly` | `false` | restrict the alerts to CVEs with a known fix (`fixed="true"`) |
+| `prometheusRule.kevOnly` | `false` | restrict the alerts to CVEs in CISA's Known Exploited Vulnerabilities catalog (`kev="true"`) — only exploited-in-the-wild CVEs fire |
 | `prometheusRule.namespaceSelector` | `""` | regexp matched against the workload namespace: only matching namespaces are included in the alerts (empty = all) |
 | `prometheusRule.excludeNamespaces` | `""` | regexp of namespaces excluded from the alerts (empty = none) |
 | `prometheusRule.for` | `5m` | how long the condition must hold before the alerts fire |

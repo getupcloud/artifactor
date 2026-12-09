@@ -12,7 +12,7 @@ spec:
       rules:
         {{- range .Values.prometheusRule.severities }}
         - alert: ArtifactorImage{{ . | title }}CVEs
-          expr: sum by (image, tag, namespace, kind, object) (artifactor_image_vulnerabilities{severity="{{ . }}"{{- if $.Values.prometheusRule.fixableOnly }},fixed="true"{{- end }}{{- if $.Values.prometheusRule.namespaceSelector }},namespace=~"{{ $.Values.prometheusRule.namespaceSelector }}"{{- end }}{{- if $.Values.prometheusRule.excludeNamespaces }},namespace!~"{{ $.Values.prometheusRule.excludeNamespaces }}"{{- end }}}) > 0
+          expr: sum by (image, tag, namespace, kind, object) (artifactor_image_vulnerabilities{severity="{{ . }}"{{- if $.Values.prometheusRule.kevOnly }},kev="true"{{- end }}{{- if $.Values.prometheusRule.fixableOnly }},fixed="true"{{- end }}{{- if $.Values.prometheusRule.namespaceSelector }},namespace=~"{{ $.Values.prometheusRule.namespaceSelector }}"{{- end }}{{- if $.Values.prometheusRule.excludeNamespaces }},namespace!~"{{ $.Values.prometheusRule.excludeNamespaces }}"{{- end }}}) > 0
           for: {{ $.Values.prometheusRule.for }}
           labels:
             severity: {{ . }}

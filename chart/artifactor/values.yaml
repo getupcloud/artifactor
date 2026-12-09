@@ -202,6 +202,10 @@ prometheusRule:
   # -- Restrict the alerts to CVEs with a known fix (fixed="true").
   # Default false = alert on every CVE of the configured severities.
   fixableOnly: false
+  # -- Restrict the alerts to CVEs in CISA's Known Exploited
+  # Vulnerabilities catalog (kev="true"): only exploited-in-the-wild CVEs
+  # fire. Default false = alert on every CVE of the configured severities.
+  kevOnly: false
   # -- Regexp matched against the workload namespace: only namespaces
   # matching it are included in the alerts (empty = all namespaces).
   namespaceSelector: ""

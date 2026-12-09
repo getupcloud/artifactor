@@ -46,7 +46,11 @@ func testServer(t *testing.T) (*Server, *scanner.Store) {
 					{Path: "/usr/lib/x86_64-linux-gnu/libssl.so.3", Kind: "package"},
 					{Path: "/usr/lib/x86_64-linux-gnu/libcrypto.so.3", Kind: "package"},
 				},
-				KEV: true, EPSS: 0.9, EPSSPercentile: 0.95},
+				KEV: true, EPSS: 0.9, EPSSPercentile: 0.95,
+				Cvss: []scanner.CvssEntry{
+					{Source: "nvd@nist.gov", Version: "3.1", Vector: "CVSS:3.1/AV:N/AC:L", BaseScore: 9.8},
+				},
+				SeveritySource: &scanner.SeveritySource{Namespace: "nvd:cpe", FromCVSS: true}},
 			{ID: "CVE-2024-0002", Severity: "medium", PackageName: "nginx", PackageVersion: "1.25.3", PackageType: "deb",
 				EPSS: 0.1},
 		},
@@ -230,6 +234,35 @@ func TestCVEFixedFilter(t *testing.T) {
 	if rows := getJSON(t, srv.Handler(), "/api/cves"); len(rows) != 4 {
 		t.Fatalf("unfiltered rows = %d, want 4", len(rows))
 	}
+}
+
+// TestCVEsCvssAndSeveritySource checks that the CVSS entries and the
+// severity source of a CVE surface in the API JSON (issue #41).
+func TestCVEsCvssAndSeveritySource(t *testing.T) {
+	srv, _ := testServer(t)
+	rows := getJSON(t, srv.Handler(), "/api/cves")
+	for _, r := range rows {
+		if r["id"] != "CVE-2024-0001" {
+			continue
+		}
+		cvss, ok := r["cvss"].([]any)
+		if !ok || len(cvss) != 1 {
+			t.Fatalf("cvss = %v, want one entry", r["cvss"])
+		}
+		entry := cvss[0].(map[string]any)
+		if entry["source"] != "nvd@nist.gov" || entry["version"] != "3.1" || entry["baseScore"] != 9.8 {
+			t.Errorf("cvss entry = %v", entry)
+		}
+		src, ok := r["severitySource"].(map[string]any)
+		if !ok {
+			t.Fatalf("severitySource = %v", r["severitySource"])
+		}
+		if src["namespace"] != "nvd:cpe" || src["fromCvss"] != true {
+			t.Errorf("severitySource = %v, want nvd:cpe fromCvss", src)
+		}
+		return
+	}
+	t.Error("CVE-2024-0001 missing from /api/cves")
 }
 
 func TestCVEExcludeVexFilter(t *testing.T) {
@@ -683,6 +716,9 @@ func TestCVEsCSV(t *testing.T) {
 	if !strings.Contains(lines[0], "PURL") || !strings.Contains(lines[0], "Location") {
 		t.Errorf("header = %q", lines[0])
 	}
+	if !strings.Contains(lines[0], "CVSS") || !strings.Contains(lines[0], "Severity Source") || !strings.Contains(lines[0], "Severity From CVSS") {
+		t.Errorf("header missing CVSS/severity source columns = %q", lines[0])
+	}
 	found := false
 	for _, l := range lines[1:] {
 		if strings.Contains(l, "CVE-2024-0001") {
@@ -692,6 +728,12 @@ func TestCVEsCSV(t *testing.T) {
 			}
 			if !strings.Contains(l, "pkg:deb/debian/libssl3") || !strings.Contains(l, "libssl.so.3") {
 				t.Errorf("row = %q", l)
+			}
+			if !strings.Contains(l, "nvd@nist.gov v3.1 CVSS:3.1/AV:N/AC:L=9.8") {
+				t.Errorf("row missing CVSS cell = %q", l)
+			}
+			if !strings.Contains(l, "nvd:cpe") || !strings.Contains(l, "true") {
+				t.Errorf("row missing severity source cells = %q", l)
 			}
 		}
 	}

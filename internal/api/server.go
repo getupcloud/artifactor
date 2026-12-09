@@ -599,11 +599,13 @@ func (s *Server) filteredCVEs(q url.Values) ([]cveOut, error) {
 	return out, nil
 }
 
-// csvColumns are the columns of the CSV report.
+// csvColumns are the columns of the CSV report (append-only: new columns
+// go at the end so existing consumers keep working).
 var csvColumns = []string{
 	"Image", "Namespace", "Controller", "CVE", "Severity", "Package",
 	"Version", "Type", "PURL", "Location", "Fixed In", "Matcher",
 	"Description", "Data Source", "KEV", "EPSS",
+	"CVSS", "Severity Source", "Severity From CVSS",
 }
 
 // writeCVEsCSV writes the given CVE rows as CSV (RFC 4180) to w.
@@ -643,6 +645,9 @@ func writeCVEsCSV(w io.Writer, rows []cveOut) error {
 			row.DataSource,
 			strconv.FormatBool(row.KEV),
 			strconv.FormatFloat(row.EPSS, 'f', 3, 64),
+			cvssCSV(row.Cvss),
+			severitySourceCSV(row.SeveritySource),
+			severityFromCVSSCSV(row.SeveritySource),
 		}); err != nil {
 			return err
 		}
@@ -665,6 +670,34 @@ func (s *Server) handleCVEsCSV(w http.ResponseWriter, r *http.Request) {
 	if err := writeCVEsCSV(w, rows); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 	}
+}
+
+// cvssCSV renders the CVSS entries of a CVE as one CSV cell: one
+// "source vX.Y VECTOR=score" entry per line, ";"-separated.
+func cvssCSV(entries []scanner.CvssEntry) string {
+	parts := make([]string, 0, len(entries))
+	for _, e := range entries {
+		parts = append(parts, fmt.Sprintf("%s v%s %s=%.1f", e.Source, e.Version, e.Vector, e.BaseScore))
+	}
+	return strings.Join(parts, "; ")
+}
+
+// severitySourceCSV renders the severity source namespace as a CSV cell
+// ("" when the CVE has no severity source).
+func severitySourceCSV(src *scanner.SeveritySource) string {
+	if src == nil {
+		return ""
+	}
+	return src.Namespace
+}
+
+// severityFromCVSSCSV renders whether the severity was derived from a CVSS
+// score as a CSV cell ("" when the CVE has no severity source).
+func severityFromCVSSCSV(src *scanner.SeveritySource) string {
+	if src == nil {
+		return ""
+	}
+	return strconv.FormatBool(src.FromCVSS)
 }
 
 // locationPaths extracts the paths of the artifact locations (the kind is

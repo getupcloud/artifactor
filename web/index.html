@@ -316,6 +316,22 @@ tr.expand-row:hover td { background: var(--bg); }
 .exp-urls { margin-top: 10px; display: flex; flex-direction: column; gap: 4px; font-size: 12px; word-break: break-all; }
 .exp-artifact { margin-top: 10px; display: flex; flex-direction: column; gap: 4px; font-size: 12px; word-break: break-all; }
 .exp-artifact .exp-kind { color: var(--muted); }
+.cvss-block .exp-label { display: flex; align-items: center; gap: 4px; }
+.cvss-legend-btn {
+  display: none; background: none; border: 0; padding: 0 2px;
+  color: var(--muted); font-size: 12px; line-height: 1; cursor: pointer;
+}
+.cvss-legend-btn:hover { color: var(--accent); }
+.cvss-block:hover .cvss-legend-btn { display: inline-block; }
+.cvss-legend-scroll { max-height: 62vh; overflow-y: auto; border: 1px solid var(--border); border-radius: 6px; }
+.cvss-legend { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.cvss-legend th {
+  position: sticky; top: 0; background: var(--panel); text-align: left;
+  padding: 8px 10px; border-bottom: 1px solid var(--border);
+}
+.cvss-legend td { padding: 6px 10px; border-bottom: 1px solid rgba(42,54,68,.5); vertical-align: top; }
+.cvss-legend .code { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; color: var(--accent); white-space: nowrap; }
+.cvss-legend .vals { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 11.5px; color: var(--muted); white-space: nowrap; }
 .exp-desc-head { margin-top: 10px; }
 .badge {
   display: inline-block; border-radius: 4px; padding: 1px 8px;
@@ -465,6 +481,35 @@ tr.expand-row:hover td { background: var(--bg); }
   </div>
 </div>
 
+<div class="modal-overlay" id="cvss-legend-modal">
+  <div class="modal wide">
+    <h3>CVSS vector codes</h3>
+    <div class="cvss-legend-scroll">
+      <table class="cvss-legend">
+        <thead><tr><th>Code</th><th>Metric</th><th>Values</th></tr></thead>
+        <tbody>
+          <tr><td class="code">AV</td><td>Attack Vector</td><td class="vals">N=Network · A=Adjacent · L=Local · P=Physical</td></tr>
+          <tr><td class="code">AC</td><td>Attack Complexity</td><td class="vals">L=Low · H=High</td></tr>
+          <tr><td class="code">PR</td><td>Privileges Required</td><td class="vals">N=None · L=Low · H=High</td></tr>
+          <tr><td class="code">UI</td><td>User Interaction</td><td class="vals">N=None · R=Required</td></tr>
+          <tr><td class="code">S</td><td>Scope</td><td class="vals">U=Unchanged · C=Changed</td></tr>
+          <tr><td class="code">C / I / A</td><td>Confidentiality / Integrity / Availability impact</td><td class="vals">N=None · L=Low · H=High</td></tr>
+          <tr><td class="code">Au</td><td>Authentication (CVSS v2)</td><td class="vals">M=Multiple · S=Single · N=None</td></tr>
+          <tr><td class="code">AT</td><td>Attack Requirements (CVSS v4)</td><td class="vals">N=None · P=Present</td></tr>
+          <tr><td class="code">VC / VI / VA</td><td>Vulnerable system impact (CVSS v4)</td><td class="vals">N=None · L=Low · H=High</td></tr>
+          <tr><td class="code">SC / SI / SA</td><td>Subsequent system impact (CVSS v4)</td><td class="vals">N=None · L=Low · H=High</td></tr>
+          <tr><td class="code">E</td><td>Exploit code maturity</td><td class="vals">X=Not defined · U=Unproven · P=Proof-of-concept · F=Functional · H=High · A=Attacked</td></tr>
+          <tr><td class="code">RL</td><td>Remediation level</td><td class="vals">X=Not defined · O=Official fix · T=Temporary fix · W=Workaround · U=Unavailable</td></tr>
+          <tr><td class="code">RC</td><td>Report confidence</td><td class="vals">X=Not defined · U=Unknown · R=Reasonable · C=Confirmed</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="actions">
+      <button class="secondary" id="cvss-legend-close">Close</button>
+    </div>
+  </div>
+</div>
+
 <div class="banner" id="banner"></div>
 
 <div class="stats" id="stats">
@@ -580,6 +625,7 @@ tr.expand-row:hover td { background: var(--bg); }
             <th data-sort="cve" title="Sort by CVE ID">CVE</th>
             <th data-sort="severity" title="Sort by severity">Severity</th>
             <th data-sort="epss" title="Sort by EPSS (probability of exploitation in the next 30 days)">EPSS</th>
+            <th data-sort="cvss" title="Sort by the highest CVSS base score among the matched records">CVSS</th>
             <th data-sort="package" title="Sort by package name">Package</th>
             <th data-sort="version" title="Sort by package version">Version</th>
             <th>Fixed in</th>
@@ -632,6 +678,9 @@ let historyData = null;
 
 const SEV_RANK = Object.fromEntries(SEVS.map((s, i) => [s, i]));
 
+// maxCvss returns the highest CVSS base score among the CVE's entries.
+const maxCvss = (c) => (c.cvss || []).reduce((m, e) => Math.max(m, e.baseScore || 0), 0);
+
 // compareCVEs mirrors the server sort comparator for one column.
 function compareCVEs(a, b, key) {
   switch (key) {
@@ -642,6 +691,7 @@ function compareCVEs(a, b, key) {
     case "image": return (a.image || "").localeCompare(b.image || "");
     case "matcher": return (a.matcher || "").localeCompare(b.matcher || "");
     case "epss": return (a.epss || 0) - (b.epss || 0);
+    case "cvss": return maxCvss(a) - maxCvss(b);
   }
   return 0;
 }
@@ -1129,12 +1179,21 @@ async function loadCVEs() {
     const epssTitle = c.epss
       ? (c.epssPercentile ? "EPSS " + (c.epss * 100).toFixed(1) + "% (p" + (c.epssPercentile * 100).toFixed(0) + ")" : "")
       : "";
+    // highest CVSS base score across the matched records (v2/v3/v4 vectors)
+    const cvssEntries = c.cvss || [];
+    const cvssMax = maxCvss(c);
+    const cvssTitle = cvssEntries
+      .map((e) => "CVSS v" + (e.version || "?") + " " + (e.source || "unknown source") +
+        (e.vector ? " " + e.vector : "") + " = " + (e.baseScore || 0).toFixed(1))
+      .join("\n");
     tr.innerHTML =
       '<td class="chev">▸</td>' +
       "<td>" + idCell + kevBadge + vexBadge + "</td>" +
       '<td><span class="badge ' + esc(c.severity) + '">' + esc(c.severity) + "</span></td>" +
       '<td class="mono' + (c.kev ? ' epss-kev' : '') + '" title="' + esc(epssTitle) + '">' +
         (c.epss ? (c.epss * 100).toFixed(1) + "%" : "—") + "</td>" +
+      '<td class="mono" title="' + esc(cvssTitle) + '">' +
+        (cvssMax ? cvssMax.toFixed(1) : "—") + "</td>" +
       '<td><span class="pkgname">' + esc(c.package) + '</span> <span class="desc">(' + esc(c.packageType) + ")</span></td>" +
       '<td class="mono">' + esc(c.packageVersion) + "</td>" +
       '<td class="fixed mono">' + (fixed || "—") + "</td>" +
@@ -1239,10 +1298,12 @@ function toggleExpansion(tr, c) {
         '<span class="exp-kind">' + esc((l.kind || "path") + ":") + "</span> " + esc(l.path)).join("<br>") + "</div>" : "") +
       "</div>"
     : "";
-  // CVSS block: one line per vector with its base score
+  // CVSS block: one line per vector with its base score; the label carries a
+  // legend button (shown on hover) explaining the vector codes
   const cvssBlock = (c.cvss || []).length
-    ? '<div class="exp-artifact">' +
-      '<div class="exp-label">CVSS</div>' +
+    ? '<div class="exp-artifact cvss-block">' +
+      '<div class="exp-label">CVSS' +
+      '<button class="cvss-legend-btn" title="Show the CVSS vector codes legend">ⓘ</button></div>' +
       (c.cvss || []).map((e) =>
         '<div class="mono"><span class="exp-kind">' + esc(e.version ? "CVSS v" + e.version : "CVSS") + "</span> " +
         esc(e.source || "unknown source") + " — base score <b>" + esc(String(e.baseScore ?? 0)) + "</b>" +
@@ -1304,6 +1365,13 @@ function toggleExpansion(tr, c) {
     copyBtn.textContent = ok ? "Copied!" : "Copy failed";
     setTimeout(() => { copyBtn.textContent = "Copy"; }, 1500);
   };
+  const legendBtn = er.querySelector(".cvss-legend-btn");
+  if (legendBtn) {
+    legendBtn.onclick = (ev) => {
+      ev.stopPropagation();
+      $("cvss-legend-modal").classList.add("show");
+    };
+  }
   tr.insertAdjacentElement("afterend", er);
   tr.querySelector(".chev").textContent = "▾";
 }
@@ -2081,6 +2149,8 @@ async function openVexDoc(name) {
 }
 
 $("vex-view-close").onclick = () => $("vex-view-modal").classList.remove("show");
+
+$("cvss-legend-close").onclick = () => $("cvss-legend-modal").classList.remove("show");
 
 $("add-vex-btn").onclick = () => $("vex-file-input").click();
 

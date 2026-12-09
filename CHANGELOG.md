@@ -12,6 +12,9 @@ release gets a section below; notable features are added to the
   and `severitySource` (namespace + derived-from-CVSS flag) in the API,
   CSV and CVE detail view; READMEs document the vendor-severity-first /
   CVSS-fallback rule and the Trivy count divergence (#41)
+- Highest CVSS base score column next to EPSS (sortable in the live
+  table and snapshot) and a CVSS vector-codes legend dialog in the CVE
+  detail
 - KEV and EPSS exploit-prioritization data: fields on CVEs, API filters
   (`kev`, `epssMin`) and `epss` sort, CSV columns, KEV badge/EPSS column
   and filters in the SPA, `kev` label on `artifactor_image_vulnerabilities`

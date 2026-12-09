@@ -393,6 +393,38 @@ func TestCVEsPageEpssSort(t *testing.T) {
 	}
 }
 
+func TestCVEsPageCvssSort(t *testing.T) {
+	srv, _ := testServer(t)
+	h := srv.Handler()
+	page := func(path string) map[string]any {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s -> %d: %s", path, rec.Code, rec.Body.String())
+		}
+		var out map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatalf("GET %s: bad JSON: %v", path, err)
+		}
+		return out
+	}
+
+	// desc: highest CVSS base score first (CVE-2024-0001 = 9.8)
+	resp := page("/api/cves-page?sort=cvss&dir=desc")
+	rows := resp["rows"].([]any)
+	if len(rows) == 0 || rows[0].(map[string]any)["id"] != "CVE-2024-0001" {
+		t.Fatalf("sort=cvss desc rows = %v", rows)
+	}
+	// asc: the CVSS-less rows (score 0) come first, ordered by the default
+	// severity/package/id tie-break (CVE-2023-9999 is high)
+	resp = page("/api/cves-page?sort=cvss&dir=asc")
+	rows = resp["rows"].([]any)
+	if len(rows) == 0 || rows[0].(map[string]any)["id"] != "CVE-2023-9999" {
+		t.Fatalf("sort=cvss asc rows = %v", rows)
+	}
+}
+
 func TestCVEsPageEndpoint(t *testing.T) {
 	srv, _ := testServer(t)
 	h := srv.Handler()

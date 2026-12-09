@@ -366,6 +366,18 @@ func (s *Server) cveRows() []cveOut {
 	return out
 }
 
+// maxCVSS returns the highest CVSS base score among the CVE's entries
+// (0 when the CVE has none).
+func maxCVSS(entries []scanner.CvssEntry) float64 {
+	max := 0.0
+	for _, e := range entries {
+		if e.BaseScore > max {
+			max = e.BaseScore
+		}
+	}
+	return max
+}
+
 // compareFloats compares two float64 values (-1/0/1).
 func compareFloats(a, b float64) int {
 	if a < b {
@@ -401,7 +413,7 @@ func cveDefaultLess(a, b cveOut) bool {
 }
 
 // cveSortKeys are the sortable columns of the CVE table.
-var cveSortKeys = map[string]bool{"cve": true, "severity": true, "package": true, "version": true, "image": true, "matcher": true, "epss": true}
+var cveSortKeys = map[string]bool{"cve": true, "severity": true, "package": true, "version": true, "image": true, "matcher": true, "epss": true, "cvss": true}
 
 // sortCVEsPage sorts the filtered rows by the given column ("asc" or
 // "desc"), breaking ties with the default deterministic order so pages
@@ -428,6 +440,8 @@ func sortCVEsPage(rows []cveOut, key, dir string) {
 			cmp = strings.Compare(a.Matcher, b.Matcher)
 		case "epss":
 			cmp = compareFloats(a.EPSS, b.EPSS)
+		case "cvss":
+			cmp = compareFloats(maxCVSS(a.Cvss), maxCVSS(b.Cvss))
 		}
 		if cmp == 0 {
 			return cveDefaultLess(a, b)
@@ -486,7 +500,7 @@ func (s *Server) handleCVEsPage(w http.ResponseWriter, r *http.Request) {
 	}
 	sortKey := q.Get("sort")
 	if sortKey != "" && !cveSortKeys[sortKey] {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid sort column (cve, severity, package, version, image, matcher or epss)"})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid sort column (cve, severity, package, version, image, matcher, epss or cvss)"})
 		return
 	}
 	dir := q.Get("dir")

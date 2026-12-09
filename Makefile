@@ -125,6 +125,7 @@ start-session: ## Start a DeepSeek Coder session with SESSION.md as the initial 
 	docker run -it --rm \
 		--memory 0 --memory-swap -1 \
 		-e DEEPSEEK_API_KEY="$$(op item get DEEPSEEK_API_KEY --vault Employee --format json | jq -r '.fields[]|select(.id=="credential").value')" \
+		-e NODE_OPTIONS="--max-old-space-size=8192" \
 		-u $$(id -u):$$(id -g) \
 		-v "$$PWD:/workspace" -w /workspace \
 		$(SESSION_IMAGE) $(DEEPSEEK) --plugin-dir /session/plugins/security-guidance "Read /workspace/SESSION.md, then /workspace/AGENTS.md, /workspace/docs/adr/ and /workspace/specs/ as the initial session context, then wait for instructions."

@@ -93,6 +93,12 @@ type CVE struct {
 	// (not_affected or fixed): the status and the document that ignored it.
 	VexStatus string `json:"vexStatus,omitempty"`
 	VexFile   string `json:"vexFile,omitempty"`
+	// KEV is true when the CVE is in CISA's Known Exploited Vulnerabilities
+	// catalog; EPSS is the probability of exploitation in the next 30 days
+	// (0..1; 0 = unknown) and EPSSPercentile its percentile rank.
+	KEV            bool    `json:"kev,omitempty"`
+	EPSS           float64 `json:"epss,omitempty"`
+	EPSSPercentile float64 `json:"epssPercentile,omitempty"`
 }
 
 // UnevaluatedPackage is a package that the CVE matchers did not evaluate:
@@ -985,6 +991,11 @@ func cveFromMatch(m match.Match) CVE {
 		c.Description = md.Description
 		c.URLs = md.URLs
 		c.DataSource = md.DataSource
+		c.KEV = len(md.KnownExploited) > 0
+		if len(md.EPSS) > 0 {
+			c.EPSS = md.EPSS[0].EPSS
+			c.EPSSPercentile = md.EPSS[0].Percentile
+		}
 	} else {
 		c.Severity = "unknown"
 	}

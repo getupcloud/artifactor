@@ -88,3 +88,44 @@ func TestCveFromMatchNoArtifact(t *testing.T) {
 		t.Errorf("locations = %v, want none", c.Locations)
 	}
 }
+
+func TestCveFromMatchKevEpss(t *testing.T) {
+	// KEV + EPSS come from the grype vulnerability metadata.
+	m := match.Match{
+		Vulnerability: vulnerability.Vulnerability{
+			ID: "CVE-2024-0003",
+			Metadata: &vulnerability.Metadata{
+				Severity:       "Critical",
+				KnownExploited: []vulnerability.KnownExploited{{CVE: "CVE-2024-0003"}},
+				EPSS:           []vulnerability.EPSS{{CVE: "CVE-2024-0003", EPSS: 0.42, Percentile: 0.87}},
+			},
+		},
+		Package: pkg.Package{Name: "libc", Version: "1.0"},
+	}
+	c := cveFromMatch(m)
+	if !c.KEV {
+		t.Error("kev = false, want true")
+	}
+	if c.EPSS != 0.42 || c.EPSSPercentile != 0.87 {
+		t.Errorf("epss = %v/%v, want 0.42/0.87", c.EPSS, c.EPSSPercentile)
+	}
+
+	// without metadata (or without EPSS entries) the fields stay zero
+	c = cveFromMatch(match.Match{
+		Vulnerability: vulnerability.Vulnerability{
+			ID:       "CVE-2024-0004",
+			Metadata: &vulnerability.Metadata{Severity: "Low"},
+		},
+		Package: pkg.Package{Name: "zlib", Version: "1.2"},
+	})
+	if c.KEV || c.EPSS != 0 || c.EPSSPercentile != 0 {
+		t.Errorf("kev/epss = %v/%v/%v, want zero values", c.KEV, c.EPSS, c.EPSSPercentile)
+	}
+	c = cveFromMatch(match.Match{
+		Vulnerability: vulnerability.Vulnerability{ID: "CVE-2024-0005"},
+		Package:       pkg.Package{Name: "zlib", Version: "1.2"},
+	})
+	if c.KEV || c.EPSS != 0 || c.EPSSPercentile != 0 {
+		t.Errorf("nil metadata: kev/epss = %v/%v/%v, want zero values", c.KEV, c.EPSS, c.EPSSPercentile)
+	}
+}

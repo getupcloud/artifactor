@@ -159,7 +159,8 @@
 
 - syft + grype como bibliotecas embutidas; versões pinadas: grype v0.122.1
   (syft v1.57.2, stereoscope v0.4.2, clio v0.1.2), client-go v0.37.3;
-  Go ≥ 1.26.8 (usa `os.OpenRoot`). → `docs/adr/0001`
+  toolchain Go ≥ 1.27.4 (go.mod; fix da stdlib CVE-2026-97054). →
+  `docs/adr/0001`
 - Banco grype v6 via curator + flag `--grype-db-direct-download`. → `docs/adr/0002`
 - Fail-fast quando o banco está indisponível e o download falha. → `docs/adr/0003`
 - `scan --in-cluster` (pod one-shot, `--hold`, download via exec, polling de
@@ -388,12 +389,21 @@
 
 ## 9. Imagens Docker (conhecimento)
 
-- Produção (`./Dockerfile`): alpine:3.24 + ca-certificates + tzdata; uid/gid
-  fixos 65532 (exigidos pelo deployment K8s — `runAsUser`/`runAsGroup` — e
-  pelo SCC do OpenShift); `WORKDIR /data`; `DB_DIR=/data/db`, `PORT=8080`;
-  `ENTRYPOINT ["/usr/local/bin/artifactor", "scan"]`. Binário estagiado pelo
-  GoReleaser (`$TARGETPLATFORM/artifactor`), multi-arch linux/amd64+arm64,
-  publicado em ghcr.io/getupcloud/artifactor.
+- Produção (`./Dockerfile`): base `gcr.io/distroless/static-debian12:nonroot`
+  (sem shell nem gerenciador de pacotes — CA certs e tzdata já vêm na
+  imagem; a ausência de pacotes de SO zera as CVEs da base, issue #33);
+  uid/gid `nonroot` = 65532 (exigidos pelo deployment K8s —
+  `runAsUser`/`runAsGroup` — e pelo SCC do OpenShift); stage `alpine:3.24`
+  usado só para criar `/data` com ownership 65532 (o `docker run` sem
+  volume continua funcionando; no K8s o emptyDir é montado por cima);
+  `WORKDIR /data`; `DB_DIR=/data/db`, `PORT=8080`;
+  `ENTRYPOINT ["/usr/local/bin/artifactor", "scan"]`. Binário estagiado
+  pelo GoReleaser (`$TARGETPLATFORM/artifactor`), multi-arch
+  linux/amd64+arm64, publicado em ghcr.io/getupcloud/artifactor. **Sem
+  shell no pod**: debug via `kubectl exec sh` não existe (o `artifactor
+  cat` continua funcionando). O workflow docker-build roda um gate grype
+  (pinado ao go.mod) que falha em qualquer CVE crítica ou alta fixável na
+  imagem publicada.
 - Padrão "usuário do host" (imagens locais cujos mounts devem manter a
   ownership do host): `ARG UID=1000/GID=1000` → `adduser -u ${UID}` +
   `chown ${UID}:${GID} <workdir>` + `USER ${UID}:${GID}`, com
@@ -483,4 +493,6 @@
   gerado do chart via `make manifests` + gate de CI, ADR-0006),
   captura de símbolos de binários Go (`--go-symbols`, default true —
   matcher golang em granularidade de função; warning agregado por scan
-  com contagem).)
+  com contagem), imagem de produção distroless + toolchain Go 1.27.4 +
+  gate grype no docker-build (0 críticas/altas fixáveis na própria
+  imagem, issue #33).)

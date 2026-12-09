@@ -186,8 +186,8 @@ var (
 		"Scan status of each container image known to artifactor, per workload instance (1 = the image is in this state; namespace/kind/object identify the workload running it, empty when there is none).",
 		[]string{"image", "kind", "namespace", "object", "status", "tag"}, nil)
 	imageVulnsDesc = prometheus.NewDesc("artifactor_image_vulnerabilities",
-		"Count of distinct CVEs of a scanned container image, per workload instance, bucketed by severity and whether a known fix exists (fixed=\"true\"/\"false\"). VEX-suppressed CVEs are excluded.",
-		[]string{"fixed", "image", "kind", "namespace", "object", "severity", "tag"}, nil)
+		"Count of distinct CVEs of a scanned container image, per workload instance, bucketed by severity, whether a known fix exists (fixed=\"true\"/\"false\") and whether the CVE is in CISA's Known Exploited Vulnerabilities catalog (kev=\"true\"/\"false\"). VEX-suppressed CVEs are excluded.",
+		[]string{"fixed", "kev", "image", "kind", "namespace", "object", "severity", "tag"}, nil)
 	imageCVEDesc = prometheus.NewDesc("artifactor_image_cve",
 		"CVE found in a scanned container image, per workload instance running it (1 = present).",
 		[]string{"cve", "image", "kind", "namespace", "object", "severity", "tag"}, nil)
@@ -240,7 +240,7 @@ func (c *storeCollector) Collect(ch chan<- prometheus.Metric) {
 				name, kind, inst.Namespace, object, res.Status, tag)
 			for _, vc := range counts {
 				ch <- prometheus.MustNewConstMetric(imageVulnsDesc, prometheus.GaugeValue, float64(vc.count),
-					vc.fixed, name, kind, inst.Namespace, object, vc.severity, tag)
+					vc.fixed, vc.kev, name, kind, inst.Namespace, object, vc.severity, tag)
 			}
 			if c.cveDetail {
 				for _, cve := range cves {
@@ -276,24 +276,27 @@ func (c *storeCollector) Collect(ch chan<- prometheus.Metric) {
 	}
 }
 
-// vulnCount is one severity/fixed bucket of the artifactor_image_vulnerabilities
-// metric.
+// vulnCount is one severity/fixed/kev bucket of the
+// artifactor_image_vulnerabilities metric.
 type vulnCount struct {
 	severity string
 	fixed    string
+	kev      string
 	count    int
 }
 
 // vulnerabilityCounts aggregates the CVE matches of an image into distinct
-// CVE counts bucketed by severity and fixability. Per CVE ID the highest
-// severity wins (as in the API/UI), and fixed is "true" when ANY match of
-// the CVE has a known fix (a fix in one package is actionable even when the
-// kept match has none). Matches suppressed by a VEX document are excluded,
-// exactly like in artifactor_image_cve.
+// CVE counts bucketed by severity, fixability and KEV membership. Per CVE
+// ID the highest severity wins (as in the API/UI), fixed is "true" when ANY
+// match of the CVE has a known fix (a fix in one package is actionable even
+// when the kept match has none), and kev is "true" when ANY match is in the
+// KEV catalog. Matches suppressed by a VEX document are excluded, exactly
+// like in artifactor_image_cve.
 func vulnerabilityCounts(cves []scanner.CVE) []vulnCount {
 	type keptCVE struct {
 		severity string
 		fixed    bool
+		kev      bool
 	}
 	byID := make(map[string]keptCVE, len(cves))
 	for _, c := range cves {
@@ -305,25 +308,33 @@ func vulnerabilityCounts(cves []scanner.CVE) []vulnCount {
 			entry.severity = c.Severity
 		}
 		entry.fixed = entry.fixed || len(c.FixedIn) > 0
+		entry.kev = entry.kev || c.KEV
 		byID[c.ID] = entry
 	}
-	buckets := map[[2]string]int{}
+	buckets := map[[3]string]int{}
 	for _, entry := range byID {
 		fixed := "false"
 		if entry.fixed {
 			fixed = "true"
 		}
-		buckets[[2]string{entry.severity, fixed}]++
+		kev := "false"
+		if entry.kev {
+			kev = "true"
+		}
+		buckets[[3]string{entry.severity, fixed, kev}]++
 	}
 	out := make([]vulnCount, 0, len(buckets))
 	for key, count := range buckets {
-		out = append(out, vulnCount{severity: key[0], fixed: key[1], count: count})
+		out = append(out, vulnCount{severity: key[0], fixed: key[1], kev: key[2], count: count})
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].severity != out[j].severity {
 			return severityRank(out[i].severity) < severityRank(out[j].severity)
 		}
-		return out[i].fixed < out[j].fixed
+		if out[i].fixed != out[j].fixed {
+			return out[i].fixed < out[j].fixed
+		}
+		return out[i].kev < out[j].kev
 	})
 	return out
 }

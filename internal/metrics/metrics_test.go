@@ -140,10 +140,10 @@ func TestRender(t *testing.T) {
 		`artifactor_image_status{image="registry.exemplo.com:5000/app/api",kind="deployment",namespace="prod",object="api",status="scanned",tag="v1.2.3"} 1`,
 		`artifactor_image_status{image="registry.exemplo.com:5000/app/api",kind="statefulset",namespace="staging",object="api",status="scanned",tag="v1.2.3"} 1`,
 		`# TYPE artifactor_image_vulnerabilities gauge`,
-		`artifactor_image_vulnerabilities{fixed="false",image="registry.exemplo.com:5000/app/api",kind="deployment",namespace="prod",object="api",severity="critical",tag="v1.2.3"} 1`,
-		`artifactor_image_vulnerabilities{fixed="false",image="registry.exemplo.com:5000/app/api",kind="deployment",namespace="prod",object="api",severity="high",tag="v1.2.3"} 1`,
-		`artifactor_image_vulnerabilities{fixed="false",image="registry.exemplo.com:5000/app/api",kind="statefulset",namespace="staging",object="api",severity="critical",tag="v1.2.3"} 1`,
-		`artifactor_image_vulnerabilities{fixed="false",image="registry.exemplo.com:5000/app/api",kind="statefulset",namespace="staging",object="api",severity="high",tag="v1.2.3"} 1`,
+		`artifactor_image_vulnerabilities{fixed="false",image="registry.exemplo.com:5000/app/api",kev="false",kind="deployment",namespace="prod",object="api",severity="critical",tag="v1.2.3"} 1`,
+		`artifactor_image_vulnerabilities{fixed="false",image="registry.exemplo.com:5000/app/api",kev="false",kind="deployment",namespace="prod",object="api",severity="high",tag="v1.2.3"} 1`,
+		`artifactor_image_vulnerabilities{fixed="false",image="registry.exemplo.com:5000/app/api",kev="false",kind="statefulset",namespace="staging",object="api",severity="critical",tag="v1.2.3"} 1`,
+		`artifactor_image_vulnerabilities{fixed="false",image="registry.exemplo.com:5000/app/api",kev="false",kind="statefulset",namespace="staging",object="api",severity="high",tag="v1.2.3"} 1`,
 		`artifactor_image_cve{cve="CVE-2026-1111",image="registry.exemplo.com:5000/app/api",kind="deployment",namespace="prod",object="api",severity="critical",tag="v1.2.3"} 1`,
 		`artifactor_image_cve{cve="CVE-2026-1111",image="registry.exemplo.com:5000/app/api",kind="statefulset",namespace="staging",object="api",severity="critical",tag="v1.2.3"} 1`,
 		`artifactor_image_cve{cve="CVE-2026-2222",image="registry.exemplo.com:5000/app/api",kind="deployment",namespace="prod",object="api",severity="high",tag="v1.2.3"} 1`,
@@ -388,13 +388,13 @@ func TestRenderStableAcrossRescans(t *testing.T) {
 
 // TestVulnerabilityCounts checks the aggregation rules of the
 // artifactor_image_vulnerabilities metric: per CVE ID the highest severity
-// wins, fixed is true when ANY match has a known fix, and VEX-suppressed
-// matches are excluded.
+// wins, fixed is true when ANY match has a known fix, kev is true when ANY
+// match is in the KEV catalog, and VEX-suppressed matches are excluded.
 func TestVulnerabilityCounts(t *testing.T) {
 	got := vulnerabilityCounts([]scanner.CVE{
-		// two matches of the same CVE: one with a fix, one without ->
-		// fixed must be true; severity critical wins over medium
-		{ID: "CVE-2026-1111", Severity: "medium", FixedIn: []string{"1.2.4"}},
+		// two matches of the same CVE: one with a fix + KEV, one without ->
+		// fixed and kev must be true; severity critical wins over medium
+		{ID: "CVE-2026-1111", Severity: "medium", FixedIn: []string{"1.2.4"}, KEV: true},
 		{ID: "CVE-2026-1111", Severity: "critical"},
 		{ID: "CVE-2026-2222", Severity: "high"},
 		{ID: "CVE-2026-2222", Severity: "high", VexStatus: "not_affected"},
@@ -402,9 +402,9 @@ func TestVulnerabilityCounts(t *testing.T) {
 		{ID: "CVE-2026-4444", Severity: "critical", VexStatus: "fixed"},
 	})
 	want := []vulnCount{
-		{severity: "critical", fixed: "true", count: 1}, // CVE-1111 (severity from the critical match, fixed OR'd from the medium one)
-		{severity: "high", fixed: "false", count: 1},    // CVE-2222 (VEX match excluded)
-		{severity: "low", fixed: "true", count: 1},      // CVE-3333
+		{severity: "critical", fixed: "true", kev: "true", count: 1}, // CVE-1111 (severity from the critical match, fixed + kev OR'd from the medium one)
+		{severity: "high", fixed: "false", kev: "false", count: 1},   // CVE-2222 (VEX match excluded)
+		{severity: "low", fixed: "true", kev: "false", count: 1},     // CVE-3333
 		// CVE-4444 excluded entirely (VEX-suppressed)
 	}
 	if len(got) != len(want) {
@@ -443,7 +443,7 @@ func TestRenderNoCVEDetail(t *testing.T) {
 	}
 	for _, want := range []string{
 		"# TYPE artifactor_image_vulnerabilities gauge",
-		`artifactor_image_vulnerabilities{fixed="true",image="registry.exemplo.com:5000/app/api",kind="deployment",namespace="prod",object="api",severity="critical",tag="v1.2.3"} 1`,
+		`artifactor_image_vulnerabilities{fixed="true",image="registry.exemplo.com:5000/app/api",kev="false",kind="deployment",namespace="prod",object="api",severity="critical",tag="v1.2.3"} 1`,
 		`artifactor_image_last_scan_timestamp_seconds{image="registry.exemplo.com:5000/app/api",tag="v1.2.3"} `,
 	} {
 		if !strings.Contains(body, want) {

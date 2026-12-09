@@ -223,13 +223,15 @@ body.sidebar-hidden .sidebar { display: none; }
 body.sidebar-hidden .sidebar-toggle { display: flex; }
 .imglist { max-height: calc(100vh - 220px); overflow-y: auto; }
 .imgrow {
-  display: flex; align-items: center; gap: 8px; padding: 7px 12px;
+  display: flex; flex-direction: column; gap: 2px; padding: 7px 12px;
   cursor: pointer; border-bottom: 1px solid rgba(42,54,68,.5); font-size: 12.5px;
   word-break: break-all;
 }
 .imgrow:hover { background: var(--panel2); }
 .imgrow.active { background: var(--panel2); box-shadow: inset 3px 0 0 var(--accent); }
-.imgrow .name { flex: 1; }
+.imgrow .top { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.imgrow .top .name { flex: 1; }
+.imgrow .meta { display: flex; align-items: center; gap: 6px; padding-left: 16px; }
 .imgrow .count { color: var(--muted); font-size: 11px; }
 .imgrow .err { color: var(--err); }
 .imgrow .uneval {
@@ -958,7 +960,8 @@ function renderImageList() {
   list.innerHTML = "";
   const allRow = document.createElement("div");
   allRow.className = "imgrow" + (state.selected === "" ? " active" : "");
-  allRow.innerHTML = '<span class="dot queued"></span><span class="name">All images</span><span class="count">' + visible.length + "</span>";
+  allRow.innerHTML = '<div class="top"><span class="dot queued"></span><span class="name">All images</span></div>' +
+    '<div class="meta"><span class="count">' + visible.length + " images</span></div>";
   allRow.onclick = () => { state.selected = ""; renderImageList(); loadCVEs(); loadArtifacts(); };
   list.appendChild(allRow);
   for (const img of visible) {
@@ -979,8 +982,10 @@ function renderImageList() {
       : img.status === "error" ? '<span class="err">error</span>'
       : img.status === "canceled" ? '<span class="count">canceled</span>'
       : '<span class="count">…</span>';
-    row.innerHTML = dot + '<span class="name">' + esc(img.image) + "</span>" +
-      '<button class="img-copy" title="Copy the full image URL">⧉</button>' + badge;
+    row.innerHTML =
+      '<div class="top">' + dot + '<span class="name">' + esc(img.image) + "</span>" +
+      '<button class="img-copy" title="Copy the full image URL">⧉</button></div>' +
+      '<div class="meta">' + badge + "</div>";
     row.onclick = () => {
       state.selected = img.image;
       renderImageList();

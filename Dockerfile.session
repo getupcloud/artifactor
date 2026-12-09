@@ -7,11 +7,12 @@
 # new DeepSeek Coder session that continues the development.
 #
 # Tools included: Go 1.27, build-base (make + gcc), git, bash, curl, jq,
-# kubectl (v1.37.x, matching client-go v0.37.1), the grype CLI (v0.121.0,
-# matching the embedded library pinned in go.mod), the DeepSeek Code CLI
-# (@qingj/deepseekcode, exposed as `deepseek`), python3 + pip (needed by the
-# security-guidance plugin hooks) and the security-guidance plugin itself
-# (shipped in /session/plugins, loaded via `--plugin-dir` by
+# kubectl (v1.37.x, matching client-go v0.37.1), helm (v3.19.4, pinned to
+# the CI manifests job — needed by `make manifests`), the grype CLI
+# (v0.121.0, matching the embedded library pinned in go.mod), the DeepSeek
+# Code CLI (@qingj/deepseekcode, exposed as `deepseek`), python3 + pip
+# (needed by the security-guidance plugin hooks) and the security-guidance
+# plugin itself (shipped in /session/plugins, loaded via `--plugin-dir` by
 # `make start-session`). Everything ships inside the image — the session has
 # no dependencies on the host toolchain.
 #
@@ -39,6 +40,17 @@ ARG KUBECTL_VERSION=v1.37.0
 RUN curl -fsSLo /usr/local/bin/kubectl \
       "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')/kubectl" \
     && chmod +x /usr/local/bin/kubectl
+
+# helm — pinned to the version of the CI `manifests` job
+# (.github/workflows/test.yaml), so `make manifests` regenerates deploy/
+# with the same rendering the CI gate checks (docs/adr/0006).
+ARG HELM_VERSION=v3.19.4
+RUN ARCH="$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')" \
+    && curl -fsSL "https://get.helm.sh/helm-${HELM_VERSION}-linux-${ARCH}.tar.gz" \
+      | tar -xz -C /tmp \
+    && mv "/tmp/linux-${ARCH}/helm" /usr/local/bin/helm \
+    && chmod +x /usr/local/bin/helm \
+    && rm -rf "/tmp/linux-${ARCH}"
 
 # grype CLI — same version as the embedded Go library (go.mod), so a local
 # `grype db update` or manual scans behave like the app. The vulnerability DB

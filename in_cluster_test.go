@@ -36,7 +36,7 @@ func TestDecodeOpenshiftManifests(t *testing.T) {
 			t.Errorf("missing kind %s", want)
 		}
 	}
-	for _, want := range []string{"artifactor", "artifactor-scc"} {
+	for _, want := range []string{"artifactor-artifactor", "artifactor-artifactor-scc"} {
 		if !names[want] {
 			t.Errorf("missing name %s", want)
 		}

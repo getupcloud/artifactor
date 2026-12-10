@@ -2,6 +2,7 @@
 #   - pods: list/get/watch   -> discover which images run in the cluster
 #   - serviceaccounts: get   -> imagePullSecrets merged into pods by the SA
 #   - secrets: get           -> read the referenced imagePullSecrets
+{{- if .Values.rbac.create }}
 {{- if eq .Values.rbac.scope "namespaced" }}
 #   (rbac.scope=namespaced: serviceaccounts/secrets are NOT granted here —
 #    role.yaml grants them per namespace in rbac.namespaces instead)
@@ -9,7 +10,7 @@
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: {{ include "artifactor.fullname" . }}
+  name: {{ include "artifactor.clusterScopedName" . }}
   labels:
     {{- include "artifactor.labels" . | nindent 4 }}
 rules:
@@ -32,3 +33,4 @@ rules:
   - apiGroups: ["apps"]
     resources: ["replicasets"]
     verbs: ["list", "get"]
+{{- end }}

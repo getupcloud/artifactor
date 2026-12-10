@@ -51,6 +51,17 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
 
 {{/*
+Name of the cluster-scoped resources (ClusterRole, ClusterRoleBinding,
+SCC): cluster-scoped objects live in no namespace, so the release
+namespace is folded into the name to keep releases with the same name in
+different namespaces from colliding.
+*/}}
+{{- define "artifactor.clusterScopedName" -}}
+{{- $name := printf "%s-%s" .Release.Namespace (include "artifactor.fullname" .) -}}
+{{- $name | trunc 63 | trimSuffix "-" -}}
+{{- end }}
+
+{{/*
 Name of the ServiceAccount used by the Deployment.
 */}}
 {{- define "artifactor.serviceAccountName" -}}

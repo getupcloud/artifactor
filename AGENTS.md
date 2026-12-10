@@ -171,12 +171,17 @@
   as camadas de imagem e temp files do syft/grype e dos uploads VEX vão
   para `/tmp`); o container declara `ephemeral-storage` request 4Gi /
   limit 12Gi para o scheduler contabilizar os emptyDirs. RBAC:
-  `rbac.scope=cluster` (default, ClusterRole cluster-wide com
-  serviceaccounts/secrets em todos os namespaces) ou `namespaced`
-  (ClusterRole só com pods/replicasets + `Role`/`RoleBinding` por
-  namespace de `rbac.namespaces` com get em serviceaccounts/secrets,
-  env `NAMESPACE=<lista>`; lista vazia falha o render — template
-  `role.yaml`). Workload identity das nuvens via valores:
+  `rbac.create=false` não renderiza nenhum objeto de RBAC (pré-
+  provisionado externamente); `rbac.scope=cluster` (default,
+  ClusterRole cluster-wide com serviceaccounts/secrets em todos os
+  namespaces) ou `namespaced` (ClusterRole só com pods/replicasets +
+  `Role`/`RoleBinding` por namespace de `rbac.namespaces` com get em
+  serviceaccounts/secrets, env `NAMESPACE=<lista>`; lista vazia falha
+  o render — template `role.yaml`). Os objetos **cluster-scoped**
+  (ClusterRole/ClusterRoleBinding/SCC) usam o helper
+  `artifactor.clusterScopedName` = `<namespace>-<fullname>` — releases
+  com o mesmo nome em namespaces diferentes não colidem (issue #20); o
+  `install` re-deriva o nome do namespace real. Workload identity das nuvens via valores:
   `serviceAccount.annotations` (IRSA `eks.amazonaws.com/role-arn`, GKE
   `iam.gke.io/gcp-service-account`, Entra
   `azure.workload.identity/client-id`), `podLabels` (somado aos selector

@@ -23,6 +23,10 @@ release gets a section below; notable features are added to the
 - Chart: optional Ingress and Gateway API HTTPRoute to expose the UI,
   Service annotations/ports as values, and a no-authentication warning
   in NOTES/README (issue #26)
+- Chart: cluster-scoped resources (ClusterRole/ClusterRoleBinding/SCC)
+  named `<namespace>-<fullname>` so same-name releases in different
+  namespaces do not collide; `rbac.create=false` renders no RBAC
+  (issue #20)
 - KEV and EPSS exploit-prioritization data: fields on CVEs, API filters
   (`kev`, `epssMin`) and `epss` sort, CSV columns, KEV badge/EPSS column
   and filters in the SPA, `kev` label on `artifactor_image_vulnerabilities`

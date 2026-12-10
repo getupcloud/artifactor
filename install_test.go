@@ -26,6 +26,8 @@ func TestRenderManifests(t *testing.T) {
 		"kind: Deployment",
 		"kind: Service",
 		"name: artifactor",
+		// cluster-scoped objects carry the <namespace>-<fullname> name
+		"name: artifactor-artifactor",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("manifests missing %q", want)
@@ -67,12 +69,19 @@ func TestRenderManifestsNamespace(t *testing.T) {
 	if !strings.Contains(text, "namespace: team-a") {
 		t.Error("rendered manifests missing namespace: team-a")
 	}
-	// the Namespace object itself is renamed, resource names are not
+	// the Namespace object itself is renamed, namespaced resource names are
+	// not; the cluster-scoped names follow the install namespace
 	if !strings.Contains(text, "name: team-a") {
 		t.Error("namespace.yaml was not renamed to team-a")
 	}
 	if !strings.Contains(text, "name: artifactor") {
 		t.Error("resource names must keep the artifactor prefix")
+	}
+	if !strings.Contains(text, "name: team-a-artifactor") {
+		t.Error("cluster-scoped names must include the install namespace")
+	}
+	if strings.Contains(text, "name: artifactor-artifactor") {
+		t.Error("cluster-scoped names still carry the generation namespace")
 	}
 }
 
@@ -187,7 +196,7 @@ func TestRenderManifestsOpenshift(t *testing.T) {
 	text := string(data)
 	for _, want := range []string{
 		"kind: SecurityContextConstraints",
-		"name: artifactor-scc",
+		"name: team-a-artifactor-scc",
 		"runAsUser:",
 		"uid: 65532",
 		"securitycontextconstraints",
@@ -437,7 +446,7 @@ func TestInstallDump(t *testing.T) {
 	out = captureStdout(t, func() {
 		runInstallCmd("install", []string{"--dump", "--openshift"})
 	})
-	if !strings.Contains(out, "kind: SecurityContextConstraints") || !strings.Contains(out, "name: artifactor-scc") {
+	if !strings.Contains(out, "kind: SecurityContextConstraints") || !strings.Contains(out, "name: artifactor-artifactor-scc") {
 		t.Error("install --dump --openshift did not include the SCC manifests")
 	}
 

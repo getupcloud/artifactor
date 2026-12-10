@@ -34,6 +34,7 @@ kubectl port-forward -n artifactor svc/artifactor 8080:8080
 |-------|---------|-------------|
 | `image.repository` / `image.tag` | `ghcr.io/getupcloud/artifactor` / chart `appVersion` | scanner container image |
 | `image.pullPolicy` | `IfNotPresent` | image pull policy |
+| `rbac.create` | `true` | render the RBAC objects (ClusterRole/ClusterRoleBinding and per-namespace Roles/RoleBindings; the OpenShift SCC is gated by `openshift.enabled` + `rbac.create`); `false` = none (RBAC pre-provisioned outside the chart) |
 | `rbac.scope` | `cluster` | `cluster` = cluster-wide ClusterRole (current behavior; serviceaccounts/secrets readable in every namespace); `namespaced` = ClusterRole keeps only pods/replicasets and a Role + RoleBinding per namespace in `rbac.namespaces` grants serviceaccounts/secrets there (see "RBAC modes") |
 | `rbac.namespaces` | `[]` | namespaces the scanner reads serviceaccounts/secrets from when `rbac.scope=namespaced` (also passed as `NAMESPACE`); required in that mode |
 | `customerName` / `clusterName` | `""` | shown as `[customer/cluster]` in logs and report title |
@@ -144,7 +145,16 @@ ServiceAccounts, which requires `get` on `serviceaccounts` and `secrets`.
 # namespaced RBAC: only app1 and app2 pull secrets are readable
 helm install artifactor ./chart/artifactor -n artifactor --create-namespace \
   --set rbac.scope=namespaced --set 'rbac.namespaces={app1,app2}'
+
+# no RBAC objects at all (RBAC pre-provisioned outside the chart)
+helm install artifactor ./chart/artifactor -n artifactor --create-namespace \
+  --set rbac.create=false
 ```
+
+The cluster-scoped objects (ClusterRole, ClusterRoleBinding and the
+OpenShift SCC) are named `<namespace>-<fullname>`, so releases with the
+same name in different namespaces do not collide. When `rbac.create` is
+`false`, none of the RBAC objects are rendered.
 
 ## Cloud registry authentication
 
@@ -227,6 +237,14 @@ hints).
 ```sh
 helm upgrade artifactor ./chart/artifactor -n artifactor
 ```
+
+Upgrading from a chart version that named the cluster-scoped objects
+with `fullname` only: the ClusterRole/ClusterRoleBinding/SCC are renamed
+to `<namespace>-<fullname>`; Helm removes the old objects and creates
+the new ones automatically (no manual action). If `artifactor install`
+was used instead of the chart, the old cluster-scoped objects (`name:
+artifactor`) are not removed by a later uninstall — delete them manually
+after upgrading.
 
 The chart `version`/`appVersion` follow the artifactor release (see
 `Makefile` `VERSION`).

@@ -211,6 +211,11 @@ func renderManifests(image, secretData, namespace, customerName, clusterName str
 			if entry.Name() == "namespace.yaml" {
 				data = bytes.ReplaceAll(data, []byte("name: artifactor"), []byte("name: "+namespace))
 			}
+			// the cluster-scoped objects are generated with the
+			// "artifactor-artifactor" name (<namespace>-<fullname> of the
+			// generation): re-derive them for the actual install namespace
+			// so two installs in different namespaces do not collide (#20)
+			data = bytes.ReplaceAll(data, []byte("artifactor-artifactor"), []byte(namespace+"-artifactor"))
 		}
 		buf.Write(bytes.TrimRight(data, "\n"))
 		buf.WriteString("\n---\n")

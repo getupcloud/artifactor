@@ -33,6 +33,13 @@ podLabels: {}
 podAnnotations: {}
 
 rbac:
+  # -- Render the RBAC objects (ClusterRole/ClusterRoleBinding and, in
+  # namespaced scope, the per-namespace Roles/RoleBindings; the OpenShift
+  # SCC is gated by openshift.enabled + rbac.create). Set false when the
+  # RBAC is pre-provisioned outside the chart. The cluster-scoped objects
+  # are named <namespace>-<fullname> so releases with the same name in
+  # different namespaces do not collide.
+  create: true
   # -- RBAC mode: "cluster" keeps the current cluster-wide ClusterRole
   # (serviceaccounts/secrets readable in every namespace); "namespaced"
   # scopes those two permissions to rbac.namespaces via a Role +

@@ -1,7 +1,7 @@
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: artifactor-scc
+  name: artifactor-artifactor-scc
   labels:
     helm.sh/chart: artifactor-0.7.1
     app.kubernetes.io/name: artifactor
@@ -14,14 +14,14 @@ rules:
     resources:
       - securitycontextconstraints
     resourceNames:
-      - artifactor
+      - artifactor-artifactor
     verbs:
       - use
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
-  name: artifactor-scc
+  name: artifactor-artifactor-scc
   labels:
     helm.sh/chart: artifactor-0.7.1
     app.kubernetes.io/name: artifactor
@@ -31,7 +31,7 @@ metadata:
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
-  name: artifactor-scc
+  name: artifactor-artifactor-scc
 subjects:
   - kind: ServiceAccount
     name: artifactor
@@ -40,11 +40,11 @@ subjects:
 # OpenShift/OKD: SecurityContextConstraints + RBAC that let the artifactor
 # service account run its pod (uid/gid 65532, read-only root filesystem,
 # emptyDir volumes for the grype DB and /tmp). Created only when
-# openshift.enabled is true; requires cluster-admin.
+# openshift.enabled and rbac.create are true; requires cluster-admin.
 apiVersion: security.openshift.io/v1
 kind: SecurityContextConstraints
 metadata:
-  name: artifactor
+  name: artifactor-artifactor
   labels:
     helm.sh/chart: artifactor-0.7.1
     app.kubernetes.io/name: artifactor

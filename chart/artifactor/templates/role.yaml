@@ -3,8 +3,8 @@ serviceaccounts/secrets rules of the ClusterRole, grant get on those two
 resources only inside rbac.namespaces via a Role + RoleBinding per
 namespace. The deployment gets NAMESPACE=<same list>, so discovery only
 ever reads secrets in the granted namespaces. Renders nothing when
-rbac.scope=cluster (the default). */}}
-{{- if eq .Values.rbac.scope "namespaced" }}
+rbac.scope=cluster (the default) or when rbac.create=false. */}}
+{{- if and .Values.rbac.create (eq .Values.rbac.scope "namespaced") }}
 {{- if not .Values.rbac.namespaces }}
 {{- fail "rbac.namespaces must not be empty when rbac.scope is namespaced" }}
 {{- end }}

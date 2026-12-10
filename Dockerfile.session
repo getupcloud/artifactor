@@ -9,11 +9,12 @@
 # Tools included: Go 1.27.4, build-base (make + gcc), git, bash, curl, jq,
 # kubectl (v1.37.x, matching client-go v0.37.1), helm (v3.19.4, pinned to
 # the CI manifests job — needed by `make manifests`), the grype CLI
-# (v0.121.0, matching the embedded library pinned in go.mod), the DeepSeek
-# Code CLI (@qingj/deepseekcode, exposed as `deepseek`), python3 + pip
-# (needed by the security-guidance plugin hooks and by the graphify skill's
-# python helpers), the security-guidance plugin and the graphify skill
-# (both shipped in /session/plugins, loaded via `--plugin-dir` by
+# (v0.121.0, matching the embedded library pinned in go.mod), gitleaks
+# (v8.30.1, run after every commit by the harness PostToolUse hook), the
+# DeepSeek Code CLI (@qingj/deepseekcode, exposed as `deepseek`), python3 +
+# pip (needed by the security-guidance plugin hooks and by the graphify
+# skill's python helpers), the security-guidance plugin and the graphify
+# skill (both shipped in /session/plugins, loaded via `--plugin-dir` by
 # `make start-session`). Everything ships inside the image — the session has
 # no dependencies on the host toolchain.
 #
@@ -63,6 +64,16 @@ RUN curl -fsSL \
       "https://github.com/anchore/grype/releases/download/v${GRYPE_VERSION}/grype_${GRYPE_VERSION}_linux_$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/').tar.gz" \
     | tar -xz -C /usr/local/bin grype \
     && chmod +x /usr/local/bin/grype
+
+# gitleaks — secret scanner run by the harness PostToolUse hook
+# (settings.json) after every `git commit` in the session. The repo's
+# .gitleaks.toml carries the project allowlist.
+ARG GITLEAKS_VERSION=8.30.1
+RUN curl -fsSL \
+      "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_$(uname -m | sed 's/x86_64/x64/;s/aarch64/arm64/').tar.gz" \
+    | tar -xz -C /tmp \
+    && mv /tmp/gitleaks /usr/local/bin/gitleaks \
+    && chmod +x /usr/local/bin/gitleaks
 
 # DeepSeek Code CLI (@qingj/deepseekcode) — installed inside the image so
 # `make start-session` has no host dependencies. Version pinned to match the

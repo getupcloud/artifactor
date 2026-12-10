@@ -5,14 +5,18 @@ metadata:
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "artifactor.labels" . | nindent 4 }}
+  {{- with .Values.service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
 spec:
   type: {{ .Values.service.type }}
   selector:
     {{- include "artifactor.selectorLabels" . | nindent 4 }}
   ports:
     - name: http
-      port: 8080
+      port: {{ .Values.service.port }}
       targetPort: http
     - name: metrics
-      port: 9090
+      port: {{ .Values.service.metricsPort }}
       targetPort: metrics

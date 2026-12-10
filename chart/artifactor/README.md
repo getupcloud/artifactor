@@ -58,6 +58,9 @@ kubectl port-forward -n artifactor svc/artifactor 8080:8080
 | `podLabels` | `{}` | extra labels added to the pod template **in addition to** the selector labels (do not override `app.kubernetes.io/name`/`instance`: the Deployment selector is immutable); AKS Entra Workload ID requires `azure.workload.identity/use: "true"` |
 | `podAnnotations` | `{}` | annotations added to the pod template |
 | `serviceMonitor.enabled` / `.interval` | `false` / `60s` | Prometheus Operator ServiceMonitor |
+| `service.type` / `.annotations` / `.port` / `.metricsPort` | `ClusterIP` / `{}` / `8080` / `9090` | Service options (annotations for load balancer/mesh hints; the ports the Ingress/HTTPRoute target) |
+| `ingress.enabled` / `.className` / `.annotations` / `.hosts` / `.tls` | `false` | optional Ingress exposing the UI — **no authentication built in**, see "Exposing the UI" |
+| `httpRoute.enabled` / `.parentRefs` / `.hostnames` / `.annotations` | `false` | optional Gateway API HTTPRoute exposing the UI — **no authentication built in**, see "Exposing the UI" |
 | `metrics.cveDetail` | `false` | also export the per-CVE series (`artifactor_image_cve` and `artifactor_image_cve_vex_suppressed`) in `/metrics`; off by default — alerts and dashboards only need the aggregated `artifactor_image_vulnerabilities` counts, which have much lower cardinality |
 | `prometheusRule.enabled` | `false` | PrometheusRule with CVE alerts (one rule per severity) and self-health meta-alerts (no recent scan, stale DB, registry errors, endpoint down) |
 | `prometheusRule.severities` | `[critical, high]` | severities the alerts cover (one rule each) |
@@ -176,6 +179,48 @@ helm install artifactor ./chart/artifactor -n artifactor --create-namespace \
   --set 'serviceAccount.annotations.azure\.workload\.identity/client-id=<client-id>' \
   --set 'podLabels.azure\.workload\.identity/use=true'
 ```
+
+## Exposing the UI
+
+`kubectl port-forward` is the safest way to reach the UI. To expose it
+with a stable URL, the chart can create an **Ingress** or a Gateway API
+**HTTPRoute** (both target the `http` port, `service.port`):
+
+```sh
+# Ingress (networking.k8s.io/v1)
+helm install artifactor ./chart/artifactor -n artifactor --create-namespace \
+  --set 'ingress.enabled=true' \
+  --set 'ingress.hosts[0].host=artifactor.example.com' \
+  --set 'ingress.className=nginx' \
+  --set 'ingress.tls[0].secretName=artifactor-tls' \
+  --set 'ingress.tls[0].hosts[0]=artifactor.example.com'
+
+# Gateway API HTTPRoute
+helm install artifactor ./chart/artifactor -n artifactor --create-namespace \
+  --set 'httpRoute.enabled=true' \
+  --set 'httpRoute.parentRefs[0].name=my-gateway' \
+  --set 'httpRoute.hostnames[0]=artifactor.example.com'
+```
+
+**WARNING: the artifactor UI and API have NO built-in authentication.**
+Anyone who can reach the URL can trigger scans, upload VEX documents and
+register clusters (kubeconfig contents never leave the process, but a
+reachable endpoint still lets an attacker run scans and manage VEX).
+Always put the exposure behind an authenticating proxy — for example
+oauth2-proxy in front of ingress-nginx:
+
+```sh
+helm install artifactor ./chart/artifactor -n artifactor --create-namespace \
+  --set 'ingress.enabled=true' \
+  --set 'ingress.hosts[0].host=artifactor.example.com' \
+  --set 'ingress.annotations.nginx\.ingress\.kubernetes\.io/auth-url=https://oauth2-proxy.example.com/oauth2/auth' \
+  --set 'ingress.annotations.nginx\.ingress\.kubernetes\.io/auth-signin=https://oauth2-proxy.example.com/oauth2/start?rd=$scheme://$host$request_uri' \
+  --set 'ingress.annotations.nginx\.ingress\.kubernetes\.io/auth-response-headers=X-Auth-Request-Email'
+```
+
+The `service.annotations` value covers load balancer and service mesh
+requirements that cannot be expressed on the Ingress (e.g. cloud LB
+hints).
 
 ## Upgrading the chart
 

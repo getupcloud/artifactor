@@ -17,3 +17,9 @@ Alerts on images with high/critical CVEs are installed via the PrometheusRule.
 {{- if .Values.openshift.enabled }}
 OpenShift SecurityContextConstraints + RBAC were applied (cluster-admin).
 {{- end }}
+{{- if or .Values.ingress.enabled .Values.httpRoute.enabled }}
+WARNING: the artifactor UI and API have NO built-in authentication. Anyone
+who can reach the URL can trigger scans, upload VEX documents and register
+clusters (kubeconfigs). Put the exposure behind an authenticating proxy
+(e.g. oauth2-proxy) — see "Exposing the UI" in the chart README.
+{{- end }}

@@ -153,7 +153,13 @@
   PrometheusRule, SCC do OpenShift, ConfigMap do CA do banco e
   imagePullSecret opcionais; valores em `values.yaml`, helpers
   `_helpers.tpl`, nomes via `fullnameOverride`/`nameOverride`; `appVersion`
-  acompanha o `VERSION` do Makefile). Pull secret da imagem: valor
+  acompanha o `VERSION` do Makefile). Exposição da UI:
+  `service.annotations`/`port`/`metricsPort` e Ingress (`ingress.*`,
+  networking.k8s.io/v1) ou HTTPRoute (`httpRoute.*`, Gateway API)
+  opcionais apontando para a porta `http` — **a UI/API não têm
+  autenticação embutida** (scans, upload VEX e cadastro de clusters por
+  kubeconfig ficam abertos), então o README/NOTES mandam colocar atrás
+  de proxy autenticador (ex. oauth2-proxy, issue #26). Pull secret da imagem: valor
   `imagePullSecrets` (lista de `{name}` de Secrets **já existentes** no
   namespace — recomendado, sem credenciais nos values) e/ou
   `imagePullSecret.*` (o chart cria o Secret do `dockerconfigjson`, em

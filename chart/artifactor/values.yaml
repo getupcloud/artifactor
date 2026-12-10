@@ -134,6 +134,51 @@ probes:
 
 service:
   type: ClusterIP
+  # -- Annotations added to the Service (e.g. load balancer or service mesh
+  # hints).
+  annotations: {}
+  # -- HTTP port of the SPA/API (the Ingress/HTTPRoute target).
+  port: 8080
+  # -- Metrics port scraped by Prometheus (ServiceMonitor).
+  metricsPort: 9090
+
+# -- Expose the UI through a Kubernetes Ingress (networking.k8s.io/v1).
+# WARNING: the UI and API have NO built-in authentication — anyone who can
+# reach the URL can trigger scans, upload VEX documents and register
+# clusters (kubeconfigs). Put the Ingress behind an authenticating proxy
+# (see "Exposing the UI" in the README).
+ingress:
+  enabled: false
+  # -- Ingress class name (empty = the cluster's default class).
+  className: ""
+  # -- Annotations added to the Ingress (e.g. the oauth2-proxy
+  # auth-url/auth-signin annotations for ingress-nginx).
+  annotations: {}
+  # -- Host rules of the Ingress.
+  hosts: []
+    # - host: artifactor.example.com
+    #   path: /
+    #   pathType: Prefix
+  # -- TLS configuration (the Secrets must already exist).
+  tls: []
+    # - secretName: artifactor-tls
+    #   hosts:
+    #     - artifactor.example.com
+
+# -- Expose the UI through a Gateway API HTTPRoute (requires the
+# gateway.networking.k8s.io CRDs). Same no-authentication warning as
+# `ingress`.
+httpRoute:
+  enabled: false
+  # -- Annotations added to the HTTPRoute.
+  annotations: {}
+  # -- ParentRefs the route attaches to (gateway name + optional namespace).
+  parentRefs: []
+    # - name: my-gateway
+    #   namespace: default
+  # -- Hostnames the route matches (empty = the gateway's listeners).
+  hostnames: []
+    # - artifactor.example.com
 
 # -- PEM CA certificate of the grype DB download server: when non-empty, the
 # chart creates the ConfigMap, mounts it into the pod and sets DB_CA_CERT.

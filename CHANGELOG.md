@@ -20,6 +20,9 @@ release gets a section below; notable features are added to the
   reset on cluster/context switch; `namespaces` get/list RBAC)
 - SPA auto-reloads (once per tab session) when the backend version
   differs from the embedded one, so an upgrade serves the new UI
+- Chart: optional Ingress and Gateway API HTTPRoute to expose the UI,
+  Service annotations/ports as values, and a no-authentication warning
+  in NOTES/README (issue #26)
 - KEV and EPSS exploit-prioritization data: fields on CVEs, API filters
   (`kev`, `epssMin`) and `epss` sort, CSV columns, KEV badge/EPSS column
   and filters in the SPA, `kev` label on `artifactor_image_vulnerabilities`

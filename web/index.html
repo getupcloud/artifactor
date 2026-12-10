@@ -677,6 +677,22 @@ tr.expand-row:hover td { background: var(--bg); }
 const $ = (id) => document.getElementById(id);
 const SEVS = ["critical", "high", "medium", "low", "negligible", "unknown"];
 
+// SPA_VERSION is stamped at startup with the binary version (main.go
+// replaces the placeholder when the embedded HTML is served). It lets the
+// page detect a backend upgrade and reload to fetch the new interface.
+const SPA_VERSION = "__ARTIFACTOR_VERSION__";
+
+// checkVersionMismatch reloads the page once per tab session when the
+// served SPA and the backend report different versions (the backend was
+// upgraded while this tab still runs the old UI).
+function checkVersionMismatch() {
+  const backend = (state.status && state.status.version) || "";
+  if (!backend || SPA_VERSION.startsWith("__") || backend === SPA_VERSION) return;
+  if (sessionStorage.getItem("artifactor-version-reload")) return;
+  sessionStorage.setItem("artifactor-version-reload", "1");
+  location.reload();
+}
+
 // Offline export mode: the server (or --export) replaces the marker above
 // either with an inline <script id="__artifactor_data" type="application/json">
 // block or with a scan-data-N.js script tag (written <\/script> here so the
@@ -898,6 +914,7 @@ async function refreshStatus() {
     if (h1) h1.textContent = title;
     const ver = state.status.version || "";
     $("version-chip").textContent = ver ? (ver === "dev" ? "dev" : "v" + ver) : "";
+    if (!SNAPSHOT) checkVersionMismatch();
     $("mode-chip").textContent = state.status.mode || "unknown";
     const db = state.status.db || {};
     $("db-chip-text").textContent = "db: " + (db.schemaVersion ? "v" + db.schemaVersion : "n/a")

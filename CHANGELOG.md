@@ -18,6 +18,8 @@ release gets a section below; notable features are added to the
 - Namespace picker in the cluster bar: multi-select that limits the
   scan to the chosen namespaces (intersected with `--namespace`;
   reset on cluster/context switch; `namespaces` get/list RBAC)
+- SPA auto-reloads (once per tab session) when the backend version
+  differs from the embedded one, so an upgrade serves the new UI
 - KEV and EPSS exploit-prioritization data: fields on CVEs, API filters
   (`kev`, `epssMin`) and `epss` sort, CSV columns, KEV badge/EPSS column
   and filters in the SPA, `kev` label on `artifactor_image_vulnerabilities`

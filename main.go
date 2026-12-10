@@ -6,6 +6,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	_ "embed" // required for the go:embed directive below
 	"fmt"
@@ -44,6 +45,12 @@ var spaHTML []byte
 
 //go:embed web/names.json
 var namesJSON []byte
+
+// spaWithVersion stamps the embedded SPA with the binary version so the
+// browser can detect a backend upgrade and reload the new interface.
+func spaWithVersion() []byte {
+	return bytes.Replace(spaHTML, []byte("__ARTIFACTOR_VERSION__"), []byte(version), 1)
+}
 
 func main() {
 	if len(os.Args) > 1 {
@@ -397,7 +404,7 @@ func runScanCmd(args []string) {
 	server := api.New(api.Options{
 		Store:        store,
 		Scanner:      sc,
-		SPA:          spaHTML,
+		SPA:          spaWithVersion(),
 		NamesJSON:    namesJSON,
 		Clusters:     mgr,
 		Namespaces:   namespaces,
@@ -743,7 +750,7 @@ func runExport(ctx context.Context, req exportRequest, dbDir string, dbUpdate bo
 
 	server := api.New(api.Options{
 		Store:        store,
-		SPA:          spaHTML,
+		SPA:          spaWithVersion(),
 		NamesJSON:    namesJSON,
 		Mode:         mode,
 		Insecure:     insecure,

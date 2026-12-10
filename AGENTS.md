@@ -135,7 +135,11 @@
 - `internal/logx/` — logger nivelado; toda linha carrega `arquivo:linha` do
   chamador (path relativo ao repo).
 - `web/index.html` — SPA (go:embed); `web/names.json` — lista de
-  vulnerabilidades nomeadas (fallback embutido, refresh do GitHub).
+  vulnerabilidades nomeadas (fallback embutido, refresh do GitHub). A
+  SPA embute a versão do binário (placeholder `__ARTIFACTOR_VERSION__`
+  substituído por `main.go` ao servir) e faz **full reload** (uma vez
+  por sessão de tab) quando a versão do `/api/status` difere — upgrade
+  do backend entrega a interface nova sem refresh manual.
 - `deploy/` — namespace/SA/RBAC/deployment/service + templates
   (`dbca.yaml.tmpl`, `openshift.yaml.tmpl`, `imagepullsecret.yaml.tmpl`,
   `servicemonitor.yaml.tmpl`, `prometheusrule.yaml.tmpl`). **Gerado** do

@@ -313,6 +313,9 @@ func (s *Server) statusPayload() map[string]any {
 }
 
 func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
+	// no-cache so the SPA's version check sees the fresh backend version
+	// promptly after an upgrade
+	w.Header().Set("Cache-Control", "no-cache")
 	writeJSON(w, http.StatusOK, s.statusPayload())
 }
 

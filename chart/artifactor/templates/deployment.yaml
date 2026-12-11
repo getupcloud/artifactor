@@ -58,6 +58,14 @@ spec:
             # container restarts; dies with the pod — emptyDir)
             - name: HISTORY_DIR
               value: {{ .Values.historyDir | quote }}
+            # save the scan results after each successful scan and restore
+            # them at startup (state.json; survives pod replacement when
+            # persistence.enabled mounts the PVC at stateDir)
+            - name: STATE_DIR
+              value: {{ .Values.stateDir | quote }}
+            # only the elected leader replica runs scans
+            - name: LEADER_ELECTION
+              value: {{ .Values.leaderElection | quote }}
             # shown in the execution logs and report title (optional)
             - name: CUSTOMER_NAME
               value: {{ .Values.customerName | quote }}
@@ -133,6 +141,8 @@ spec:
             {{- if .Values.persistence.enabled }}
             - name: history
               mountPath: {{ .Values.historyDir | quote }} # PVC: the scan history survives pod replacement
+            - name: history
+              mountPath: {{ .Values.stateDir | quote }} # PVC: the saved scan results survive pod replacement
             {{- end }}
             {{- if .Values.dbCaCert }}
             - name: db-ca

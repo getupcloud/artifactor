@@ -8,6 +8,14 @@ release gets a section below; notable features are added to the
 
 ### Added
 
+- Persisted scan state (`--state-dir`/`STATE_DIR`, `/data/state` on the
+  chart): results, scan stats and VEX uploads are saved atomically after
+  each successful scan and restored at startup (marked "restored"), so a
+  pod restart serves the last results without a scan; leader election
+  via a coordination Lease on installed deployments
+  (`--leader-election`/`LEADER_ELECTION`) makes only the leader replica
+  scan (#31)
+
 - Chart: optional PVC for the scan history (`persistence.enabled`,
   `existingClaim`, `storageClass`, `size`, `accessModes`), mounted only
   at `historyDir` with `strategy.type: Recreate`, so the history and its

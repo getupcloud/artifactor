@@ -926,7 +926,8 @@ async function refreshStatus() {
     const ls = state.status.lastScan || {};
     let lastText = "last scan: " + (state.status.lastScanDone
       ? new Date(state.status.lastScanDone).toLocaleString() : "never")
-      + (state.status.scanning ? " — scanning…" : "");
+      + (state.status.scanning ? " — scanning…" : "")
+      + (state.status.restored ? " · restored" : "");
     if (ls.images) {
       lastText += " — " + ls.images + " image(s) in " + fmtDuration(ls.durationSec) +
         " (avg " + fmtDuration(ls.avgSecPerImage) + "/image) · " +

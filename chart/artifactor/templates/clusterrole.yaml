@@ -33,4 +33,8 @@ rules:
   - apiGroups: ["apps"]
     resources: ["replicasets"]
     verbs: ["list", "get"]
+  # to elect the scan leader among replicas (coordination lease)
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["get", "create", "update"]
 {{- end }}

@@ -181,7 +181,11 @@
   para o restart reusar o banco em vez de re-baixar ~3,5 GiB, e `dbUrl`
   (env `DB_URL` = `--db-url`) aponta para um mirror interno da
   distribuição (`latest.json` + archive) em clusters air-gapped
-  (issue #32). RBAC:
+  (issue #32). `stateDir` (env `STATE_DIR`, default `/data/state`) salva
+  e restaura os resultados entre restarts (o PVC do histórico é montado
+  lá com `persistence.enabled`) e `leaderElection` (env
+  `LEADER_ELECTION=true`) elege o líder de scan via Lease
+  (`leases` get/create/update no ClusterRole; issue #31). RBAC:
   `rbac.create=false` não renderiza nenhum objeto de RBAC (pré-
   provisionado externamente); `rbac.scope=cluster` (default,
   ClusterRole cluster-wide com serviceaccounts/secrets em todos os
@@ -219,7 +223,14 @@
   pod.spec + ServiceAccount) → credenciais `registryauth` → `pkg.Provide()`
   (SBOM syft + pacotes grype) → matchers grype (stock CPEs, dpkg epoch zero,
   rpm epoch auto) → Store em memória → SPA/API.
-- Resultados **apenas em memória** (sem persistência).
+- Resultados **apenas em memória** durante a execução; com `--state-dir`
+  (o deployment instalado usa `/data/state`) o estado — resultados,
+  stats e docs VEX da UI — é salvo em `state.json` (atômico) após cada
+  scan bem-sucedido e restaurado no startup (marcado como `restored` no
+  status; com `persistence.enabled` no chart sobrevive à troca do pod).
+  Em instalações (install/chart), `--leader-election` elege um único
+  líder de scan via Lease — só o líder escaneia; réplicas não-líder
+  servem o estado restaurado e `/api/scan` responde 503.
 - **Clusters no SPA**: barra no topo gerencia clusters (adicionar com nome +
   kubeconfig colado, selecionar cluster/context, remover); o cluster do
   startup é a entrada inicial; o scan sempre mira o cluster selecionado
@@ -304,6 +315,15 @@
   discovery, restringe o seletor de namespaces da UI — a seleção nunca
   escapa da flag), `--label-selector <sel>` (filtra os
   pods do discovery por label selector do Kubernetes; vazio = todos),
+  `--state-dir` (env `STATE_DIR`, vazio = desligado; o deployment usa
+  `/data/state`) — salva `state.json` após cada scan bem-sucedido e
+  restaura no startup (resultados, stats, docs VEX; status
+  `restored`), `--leader-election` (env `LEADER_ELECTION`, default
+  `false`; `true` no deployment) — elege o líder de scan entre réplicas
+  via Lease `coordination.k8s.io`/`artifactor-leader` (só em modo
+  in-cluster; só o líder escaneia — botão/intervalo/scan-on-start — e
+  não-líder responde 503 no `/api/scan`; falha do lease degrada para
+  líder único),
   `--scan-interval`, `--scan-on-start` (dispara um scan assim que o banco
   grype fica pronto; default `false` no CLI e `true` no deployment/chart —
   sem banco disponível o trigger é pulado com warning, sem erro de scan),
@@ -572,4 +592,8 @@
   severity is chosen" nos READMEs, issue #41), seletor de namespaces
   na cluster bar — picker multi-select que limita o scan aos
   namespaces escolhidos (intersecção com `--namespace`; reset ao
-  trocar cluster/context; `namespaces` get/list no ClusterRole).)
+  trocar cluster/context; `namespaces` get/list no ClusterRole),
+  estado persistido (`--state-dir`/`STATE_DIR` com `state.json` atômico,
+  restore no startup marcado "restored", docs VEX incluídos) + leader
+  election nas instalações (`--leader-election`/`LEADER_ELECTION`, Lease
+  `artifactor-leader`, RBAC `leases`; só o líder escaneia).)

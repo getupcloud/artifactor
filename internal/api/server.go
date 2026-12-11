@@ -71,6 +71,14 @@ type Options struct {
 	ClusterName  string
 	Version      string // binary version, shown in the status payload
 	K8sErr       error
+	// Restored is when the current results were loaded from the saved
+	// state at startup (--state-dir); nil when the results come from a
+	// live scan. Shown in the status payload.
+	Restored *time.Time
+	// AmLeader reports whether this replica holds the scan leadership;
+	// nil = always the leader (no leader election configured). When set,
+	// POST /api/scan on a non-leader replica responds 503.
+	AmLeader func() bool
 	DB           func() scanner.DBStatus // dynamic DB status (DB initializes in the background)
 	// RefreshDB triggers a forced vulnerability DB update in the background
 	// (POST /api/db/update). It returns an error when an update is already
@@ -306,6 +314,9 @@ func (s *Server) statusPayload() map[string]any {
 		"selectedCluster": selectedCluster,
 		"clusterError":    clusterError,
 		"db":              db,
+		// non-nil when the results were restored from the saved state at
+		// startup (--state-dir): the SPA marks the last scan as restored
+		"restored": s.opts.Restored,
 		// the SPA shows the History section only when history is enabled
 		// (--history-dir); false/absent = hidden
 		"history": s.opts.HistoryDir != "",
@@ -1246,6 +1257,10 @@ func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleScan(w http.ResponseWriter, r *http.Request) {
 	if s.opts.Scanner == nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "scanner not available: " + errString(s.opts.K8sErr)})
+		return
+	}
+	if s.opts.AmLeader != nil && !s.opts.AmLeader() {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "this replica is not the scan leader: scans run on the leader replica"})
 		return
 	}
 	// the scan targets the selected cluster; --from-sbom mode needs none

@@ -207,6 +207,8 @@ Artifactor accepts **VEX documents** (**OpenVEX** or **CSAF**) that mark CVEs as
 | `--concurrency` | `CONCURRENCY` | `3` | parallel scans |
 | `--db-dir` | `DB_DIR` | user cache | grype vulnerability database directory |
 | `--db-url` | `DB_URL` | empty (the anchore endpoint) | base URL of the grype DB distribution (`latest.json` + archive), e.g. an internal mirror for air-gapped clusters |
+| `--state-dir` | `STATE_DIR` | empty (disabled) | save the scan results (`state.json`) in this directory after each successful scan and restore them at startup, so a restart serves the last results without a scan (the installed deployment uses `/data/state`) |
+| `--leader-election` | `LEADER_ELECTION` | `false` (`true` on the installed deployment) | elect a single scan leader among replicas via a Kubernetes Lease: only the leader runs scans; non-leader replicas serve the restored state and reject scan triggers |
 | `--db-auto-update` | `DB_AUTO_UPDATE` | `true` | downloads/updates the grype DB at startup |
 | `--grype-db-direct-download` | `GRYPE_DB_DIRECT_DOWNLOAD` | `false` | downloads the grype DB and its metadata (`latest.json` + file) directly over HTTP(S), without grype's download library; honors `--insecure-skip-tls` and `--db-ca-cert` |
 | `--ignore-grype-db-unavailable` | `IGNORE_GRYPE_DB_UNAVAILABLE` | `false` | keeps serving when the grype DB is unavailable and could not be downloaded (scans fail until it becomes available); without the flag, artifactor exits |
@@ -324,5 +326,6 @@ The Helm chart supports a **namespaced RBAC mode** (`rbac.scope=namespaced`) tha
 ## Known limitations
 
 - Images hosted in registries without a network route from the scanner Pod get status `error`.
+- Scan results live in memory: after a restart the UI/API/`/metrics` are empty until the next scan — unless `--state-dir` is set (the installed deployment uses `/data/state`), which restores the last saved results at startup.
 - The first grype vulnerability database download requires internet access (or provide an existing database via `--db-dir` + `--db-auto-update=false`). If there is no usable database and the download fails, the process exits (use `--ignore-grype-db-unavailable` to keep serving anyway). The database is ~3.5 GiB on disk: on the installed deployment it lives on an emptyDir and is re-downloaded on every pod restart — persist it on a PVC with the chart's `persistence.db` (see the chart README), or point `--db-url`/`DB_URL` at an internal mirror for air-gapped clusters.
 - `credHelpers`/`credStore` credentials (external docker clients) do not apply; only the content of the secrets is used.

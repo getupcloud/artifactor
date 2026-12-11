@@ -207,6 +207,8 @@ O artifactor aceita **documentos VEX** (**OpenVEX** ou **CSAF**) que marcam CVEs
 | `--concurrency` | `CONCURRENCY` | `3` | scans paralelos |
 | `--db-dir` | `DB_DIR` | cache do usuário | diretório do banco de vulnerabilidades do grype |
 | `--db-url` | `DB_URL` | vazio (endpoint anchore) | URL base da distribuição do banco grype (`latest.json` + arquivo), ex. um mirror interno para clusters air-gapped |
+| `--state-dir` | `STATE_DIR` | vazio (desligado) | salva os resultados do scan (`state.json`) neste diretório após cada scan bem-sucedido e os restaura no startup, para um restart servir os últimos resultados sem scan (o deployment instalado usa `/data/state`) |
+| `--leader-election` | `LEADER_ELECTION` | `false` (`true` no deployment instalado) | elege um único líder de scan entre réplicas via Lease do Kubernetes: só o líder escaneia; réplicas não-líder servem o estado restaurado e rejeitam disparos de scan |
 | `--db-auto-update` | `DB_AUTO_UPDATE` | `true` | baixa/atualiza o banco grype na inicialização |
 | `--grype-db-direct-download` | `GRYPE_DB_DIRECT_DOWNLOAD` | `false` | baixa o banco grype e seus metadados (`latest.json` + arquivo) diretamente via HTTP(S), sem a biblioteca de download do grype; respeita `--insecure-skip-tls` e `--db-ca-cert` |
 | `--ignore-grype-db-unavailable` | `IGNORE_GRYPE_DB_UNAVAILABLE` | `false` | continua servindo quando o banco grype não está disponível e não pôde ser baixado (os scans falham até ele ficar disponível); sem a flag, o artifactor encerra |
@@ -324,5 +326,6 @@ O Helm chart suporta um **modo RBAC namespaced** (`rbac.scope=namespaced`) que e
 ## Limitações conhecidas
 
 - Imagens hospedadas em registries sem rota de rede a partir do Pod do scanner ficam com status `error`.
+- Os resultados do scan ficam em memória: após um restart a UI/API/`/metrics` ficam vazias até o próximo scan — a menos que `--state-dir` esteja ativo (o deployment instalado usa `/data/state`), que restaura os últimos resultados salvos no startup.
 - O primeiro download do banco de vulnerabilidades do grype exige acesso à internet (ou forneça um banco já existente via `--db-dir` + `--db-auto-update=false`). Se não houver banco utilizável e o download falhar, o processo encerra (use `--ignore-grype-db-unavailable` para continuar servindo mesmo assim). O banco tem ~3,5 GiB em disco: no deployment instalado ele vive num emptyDir e é re-baixado a cada restart do pod — persista-o num PVC com `persistence.db` do chart (veja o README do chart) ou aponte `--db-url`/`DB_URL` para um mirror interno em clusters air-gapped.
 - Credenciais de `credHelpers`/`credStore` (clientes docker externos) não se aplicam; apenas o conteúdo dos secrets é usado.

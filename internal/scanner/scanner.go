@@ -584,6 +584,10 @@ type Options struct {
 	// validated by ResolveVexFiles): the startup --vex files. The active
 	// set can be replaced at runtime with SetVexDocs (uploads via the UI).
 	VexDocs []VexDoc
+	// StateDir persists the store (results, stats, VEX uploads) after each
+	// successful scan and is restored at startup (--state-dir / STATE_DIR;
+	// empty disables).
+	StateDir string
 }
 
 // Scanner orchestrates discovery + syft/grype scanning of all cluster images.
@@ -743,7 +747,20 @@ sendLoop:
 	close(jobs)
 	wg.Wait()
 	s.finishScanStats(start, scanned.Load(), totalBytes.Load())
+	s.saveState(ctx.Err())
 	return ctx.Err()
+}
+
+// saveState persists the store to Options.StateDir after a scan run that
+// was not canceled (partial per-image errors still count as a completed
+// run). Failures only warn: the scan results stay usable in memory.
+func (s *Scanner) saveState(runErr error) {
+	if s.opts.StateDir == "" || runErr != nil {
+		return
+	}
+	if err := s.opts.Store.SaveState(s.opts.StateDir); err != nil {
+		logx.Warnf("cannot save scan state: %v", err)
+	}
 }
 
 // scanImage produces the SBOM for one image with syft and matches CVEs with
@@ -1280,6 +1297,7 @@ sendLoop:
 	close(jobs)
 	wg.Wait()
 	s.finishScanStats(start, scanned.Load(), totalBytes.Load())
+	s.saveState(ctx.Err())
 	return ctx.Err()
 }
 

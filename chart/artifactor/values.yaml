@@ -66,6 +66,12 @@ scanOnStart: true
 goMainModulePseudoVersions: false
 # -- Seconds between automatic rescans (0 = no periodic rescans).
 scanInterval: 0
+# -- Elect a single scan leader among replicas via a coordination Lease:
+# only the leader runs scans (manual, --scan-interval and --scan-on-start);
+# non-leader replicas serve the restored state and reject scan triggers
+# (POST /api/scan -> 503). Keep true on installed deployments; the
+# Deployment is replicas:1 — only scale up with this enabled.
+leaderElection: true
 # -- Number of images scanned in parallel.
 concurrency: 3
 # -- Keep the per-image SBOM bytes (only needed by SBOM exports).
@@ -79,6 +85,12 @@ awsEc2MetadataDisabled: true
 # -- Paths inside the pod (the emptyDir is mounted at /data).
 dbDir: /data/db
 historyDir: /data/history
+# -- Directory where the scan results are saved after each successful scan
+# and restored at startup (state.json), so a restart serves the last
+# results without a scan. Lives on the /data emptyDir unless
+# persistence.enabled also mounts the history PVC there (then it survives
+# pod replacement too).
+stateDir: /data/state
 # -- Base URL of the grype vulnerability DB distribution (latest.json +
 # archive) served by an internal mirror (e.g. for air-gapped clusters or
 # fleets behind a caching proxy); empty = the default anchore endpoint.

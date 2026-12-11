@@ -58,6 +58,8 @@ kubectl port-forward -n artifactor svc/artifactor 8080:8080
 | `persistence.db.storageClass` | `""` | storage class of the created DB PVC (empty = the cluster default) |
 | `persistence.db.size` | `8Gi` | requested size of the created DB PVC (the hydrated DB is ~3.5Gi) |
 | `persistence.db.accessModes` | `[ReadWriteOnce]` | access modes of the created DB PVC |
+| `stateDir` | `/data/state` | directory where the scan results are saved after each successful scan and restored at startup (`state.json`); mounted on the history PVC when `persistence.enabled` |
+| `leaderElection` | `true` | elect a single scan leader among replicas via a coordination Lease: only the leader runs scans; non-leaders serve the restored state and reject scan triggers |
 | `dbUrl` | `""` | base URL of an internal mirror of the grype DB distribution (`latest.json` + archive) for air-gapped clusters; empty = the default anchore endpoint |
 | `dbCaCert` | `""` | PEM CA of the grype DB server: creates the ConfigMap, mount and `DB_CA_CERT` |
 | `imagePullSecrets` | `[]` | extra `imagePullSecrets` referenced in the pod spec: names of Secrets that already exist in the release namespace (e.g. from External Secrets or Sealed Secrets) — **recommended** over `imagePullSecret.dockerconfigjson`, which stores credentials in plain text in the release values; only used to pull the artifactor image itself |
@@ -158,6 +160,28 @@ helm install artifactor ./chart/artifactor -n artifactor --create-namespace \
 
 `dbUrl` is passed to the pod as `DB_URL` (`--db-url`) and is honored by
 both the grype download library and the direct downloader.
+
+## Restart resilience and replicas
+
+The **scan results** are saved to `stateDir` (default `/data/state`) after
+every successful scan and restored at startup, so the UI, the API and
+`/metrics` serve the last results within seconds of a restart — without
+a scan. The restored data is marked "restored" until the next live scan.
+The state lives on the `/data` emptyDir (survives container restarts);
+with `persistence.enabled` the history PVC is also mounted at `stateDir`,
+so the state survives pod replacement too.
+
+The Deployment is **`replicas: 1`** by design: scan results are held in
+memory per replica, so two unscaled replicas would scan independently,
+serve different data per request and double the alert counts. If you
+scale up anyway, keep `leaderElection: true` (the default): each replica
+elects a leader via a `coordination.k8s.io` Lease (`artifactor-leader`,
+created by the chart's ClusterRole permissions) and **only the leader
+runs scans** (manual, `scanInterval` and `scanOnStart`); non-leader
+replicas serve the restored state and answer `POST /api/scan` with 503.
+If the lease cannot be created (e.g. `rbac.create=false` without the
+`leases` permission), the replica degrades to a single leader with a
+warning.
 
 Examples:
 

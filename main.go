@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"context"
 	_ "embed" // required for the go:embed directive below
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -20,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -129,6 +131,8 @@ func runScanCmd(args []string) {
 		vexPaths           = fs.StringArray("vex", nil, "path to a VEX document (OpenVEX or CSAF) or a directory of VEX documents (non-recursive); repeatable, all documents are combined")
 		dbRefresh          = fs.Duration("db-refresh-interval", envDuration("DB_REFRESH_INTERVAL", 24*time.Hour), "check for grype DB updates on this interval while running (0 disables)")
 		historyDir         = fs.String("history-dir", envStr("HISTORY_DIR", ""), "save a snapshot of every successful scan under this directory (day/time of the scan start; empty disables)")
+		stateDir           = fs.String("state-dir", os.Getenv("STATE_DIR"), "save the scan results (state.json) in this directory after each successful scan and restore them at startup, so a restart serves the last results without a scan (empty disables)")
+		leaderElection     = fs.Bool("leader-election", envBool("LEADER_ELECTION", false), "elect a single scan leader among replicas via a Kubernetes Lease (installed deployments): only the leader runs scans; the other replicas serve the restored state and reject scan triggers")
 		platform           = fs.String("platform", envStr("PLATFORM", "linux/"+runtime.GOARCH), "image platform to scan (e.g. linux/amd64)")
 		scanTimeout        = fs.Duration("scan-timeout", envDuration("SCAN_TIMEOUT", 15*time.Minute), "per-image scan timeout")
 		exportHTML         = fs.String("export-html", envStr("EXPORT_HTML", ""), "run a scan, export the report as a single self-contained HTML file to this path, and exit")
@@ -311,6 +315,43 @@ func runScanCmd(args []string) {
 		logx.Infof("SBOM input mode: %s (kubernetes client skipped)", *fromSBOM)
 	}
 
+	// 1b. Leader election (only on installed deployments: the chart/install
+	//     send LEADER_ELECTION=true and the pod runs in-cluster). Only the
+	//     leader runs scans; the other replicas serve the restored state.
+	var isLeader atomic.Bool
+	leaderCh := make(chan struct{})
+	var becomeLeader sync.Once
+	markLeader := func() {
+		becomeLeader.Do(func() {
+			isLeader.Store(true)
+			close(leaderCh)
+		})
+	}
+	leaderElectionOn := *leaderElection && mode == "in-cluster" && k8sClient != nil
+	if leaderElectionOn {
+		namespace, identity := podNamespace(), podIdentity()
+		logx.Infof("leader election enabled (lease %s/%s, identity %s)", namespace, k8s.LeaderLeaseName, identity)
+		go func() {
+			if err := k8sClient.RunLeaderElection(ctx, namespace, identity, func() {
+				logx.Infof("became the scan leader")
+				markLeader()
+			}, func() {
+				logx.Warnf("lost the scan leadership (replicas?): scans are paused until re-elected")
+				isLeader.Store(false)
+			}); err != nil {
+				logx.Warnf("leader election unavailable: %v (running as the only leader)", err)
+				markLeader()
+			}
+		}()
+	} else {
+		markLeader()
+	}
+	// nil = always the leader (no leader election configured)
+	var amLeader func() bool
+	if leaderElectionOn {
+		amLeader = func() bool { return isLeader.Load() }
+	}
+
 	// 2. Scanner + result store + HTTP API (served immediately; the
 	//    vulnerability DB initializes in the background below).
 	store := scanner.NewStore()
@@ -344,7 +385,38 @@ func runScanCmd(args []string) {
 			GoMainModulePseudoVersions: *goMainPseudo,
 			GoSymbols:                  *goSymbols,
 			VexDocs:                    vexDocs,
+			StateDir:                   *stateDir,
 		})
+	}
+
+	// 2b. Restore the saved scan results (--state-dir), so the UI, the API
+	//     and /metrics show the last known results immediately after a
+	//     restart — marked as "restored" until the next live scan.
+	vexMgr := vex.New()
+	var restoredAt *time.Time
+	if *stateDir != "" {
+		loaded, err := store.LoadState(*stateDir)
+		switch {
+		case err == nil:
+			at := loaded.SavedAt
+			restoredAt = &at
+			logx.Infof("restored scan results from %s (saved %s)",
+				filepath.Join(*stateDir, scanner.StateFileName), at.Format(time.RFC3339))
+			for _, d := range loaded.Vex {
+				if _, err := vexMgr.Add(d.Name, []byte(d.Content)); err != nil {
+					logx.Warnf("cannot restore VEX document %s: %v", d.Name, err)
+				}
+			}
+		case errors.Is(err, os.ErrNotExist):
+			logx.Debugf("no saved scan state in %s (first run)", *stateDir)
+		default:
+			logx.Warnf("saved scan state ignored: %v", err)
+		}
+	}
+	if sc != nil && len(vexMgr.List()) > 0 {
+		// make the restored uploads effective for future scans (the
+		// restored results already carry their VEX statuses)
+		sc.SetVexDocs(append(append([]scanner.VexDoc(nil), vexDocs...), vexMgr.Docs()...))
 	}
 
 	var dbMu sync.RWMutex
@@ -426,7 +498,9 @@ func runScanCmd(args []string) {
 		HistoryDir: *historyDir,
 		AccessLog:  *accessLog,
 		VexDocs:    vexDocs,
-		Vex:        vex.New(),
+		Vex:        vexMgr,
+		Restored:   restoredAt,
+		AmLeader:   amLeader,
 	})
 
 	httpServer := &http.Server{
@@ -553,6 +627,10 @@ func runScanCmd(args []string) {
 		if sc == nil {
 			return
 		}
+		if !isLeader.Load() {
+			logx.Debugf("not the scan leader: skipping scan trigger")
+			return
+		}
 		var client *k8s.Client
 		if *fromSBOM == "" {
 			var err error
@@ -596,6 +674,7 @@ func runScanCmd(args []string) {
 		go func() {
 			logx.Infof("startup scan enabled (--scan-on-start): waiting for the vulnerability database")
 			<-dbDone
+			<-leaderCh // with leader election, only the leader triggers it
 			run, warning := startupScanDecision(sc != nil, sc != nil && sc.Provider() != nil)
 			if !run {
 				if warning != "" {
@@ -981,6 +1060,28 @@ func splitNamespaces(csv string) []string {
 		out = append(out, part)
 	}
 	return out
+}
+
+// podNamespace returns the namespace of the pod (in-cluster service
+// account); empty when not running in a pod.
+func podNamespace() string {
+	data, err := os.ReadFile("/var/run/secrets/kubernetes.io/serviceaccount/namespace")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(data))
+}
+
+// podIdentity names this instance in the leader lease: the pod name
+// (HOSTNAME) or the machine hostname.
+func podIdentity() string {
+	if name := os.Getenv("HOSTNAME"); name != "" {
+		return name
+	}
+	if name, err := os.Hostname(); err == nil {
+		return name
+	}
+	return "artifactor"
 }
 
 func defaultDBDir() string {

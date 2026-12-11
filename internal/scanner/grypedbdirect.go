@@ -65,7 +65,10 @@ func directUpdate(opts DBOptions) (bool, error) {
 		return false, err
 	}
 
-	baseURL := distribution.DefaultConfig().LatestURL
+	baseURL := opts.URL
+	if baseURL == "" {
+		baseURL = distribution.DefaultConfig().LatestURL
+	}
 	latest, err := fetchLatestListing(client, listingURL(baseURL), opts.AppVersion)
 	if err != nil {
 		return false, err

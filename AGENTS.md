@@ -176,7 +176,12 @@
   histórico sobrevive à troca do pod; `storageClass`/`size`/
   `accessModes` configuram o PVC e o Deployment muda para
   `strategy.type: Recreate` (RWO não monta em dois pods no rolling
-  update; issue #3). RBAC:
+  update; issue #3). Cache/mirror do banco: `persistence.db.enabled`
+  monta `/data/db` num PVC (`<fullname>-db` ou `persistence.db.existingClaim`)
+  para o restart reusar o banco em vez de re-baixar ~3,5 GiB, e `dbUrl`
+  (env `DB_URL` = `--db-url`) aponta para um mirror interno da
+  distribuição (`latest.json` + archive) em clusters air-gapped
+  (issue #32). RBAC:
   `rbac.create=false` não renderiza nenhum objeto de RBAC (pré-
   provisionado externamente); `rbac.scope=cluster` (default,
   ClusterRole cluster-wide com serviceaccounts/secrets em todos os
@@ -320,7 +325,9 @@
   diretos do DB).
 - Banco: `--db-dir`, `--db-auto-update`, `--db-refresh-interval`,
   `--db-ca-cert <pem>`, `--grype-db-direct-download`,
-  `--ignore-grype-db-unavailable`.
+  `--ignore-grype-db-unavailable` e `--db-url`/`DB_URL` (base URL da
+  distribuição do banco — mirror interno p/ air-gapped; vale para o
+  curator e o download direto, exports e o pod `--in-cluster`).
 - `--customer-name`/`--cluster-name` — exibidos como `[customer/cluster]` em
   todas as linhas de log.
 - In-cluster: `--in-cluster`, `--in-cluster-force`, `--in-cluster-keep`

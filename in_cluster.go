@@ -55,6 +55,7 @@ type inClusterOpts struct {
 	Concurrency     int
 	DBAutoUpdate    bool
 	DBCACert        string
+	DBURL           string
 	DBDirect        bool
 	IgnoreDB        bool
 	Platform        string
@@ -571,6 +572,9 @@ func scanPodArgs(o inClusterOpts) []string {
 	}
 	if o.Insecure {
 		args = append(args, "--insecure-skip-tls")
+	}
+	if o.DBURL != "" {
+		args = append(args, "--db-url="+o.DBURL)
 	}
 	if o.DBDirect {
 		args = append(args, "--grype-db-direct-download")

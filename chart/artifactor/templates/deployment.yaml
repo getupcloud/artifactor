@@ -7,7 +7,7 @@ metadata:
     {{- include "artifactor.labels" . | nindent 4 }}
 spec:
   replicas: 1
-  {{- if .Values.persistence.enabled }}
+  {{- if or .Values.persistence.enabled .Values.persistence.db.enabled }}
   strategy:
     # an RWO volume cannot be mounted by two pods during a rolling update
     type: Recreate
@@ -49,6 +49,11 @@ spec:
               value: /tmp # writable emptyDir (image layers + temp files)
             - name: DB_DIR
               value: {{ .Values.dbDir | quote }}
+            {{- if .Values.dbUrl }}
+            # internal mirror of the grype DB distribution (air-gapped)
+            - name: DB_URL
+              value: {{ .Values.dbUrl | quote }}
+            {{- end }}
             # save every successful scan under /data/history (survives
             # container restarts; dies with the pod — emptyDir)
             - name: HISTORY_DIR
@@ -119,6 +124,10 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /data # writable dir for the grype vulnerability DB, scan history and reports
+            {{- if .Values.persistence.db.enabled }}
+            - name: db
+              mountPath: {{ .Values.dbDir | quote }} # PVC: the grype DB survives pod replacement
+            {{- end }}
             - name: tmp
               mountPath: /tmp # writable dir for image layers and temp files (root filesystem is read-only)
             {{- if .Values.persistence.enabled }}
@@ -140,6 +149,11 @@ spec:
         - name: tmp
           emptyDir:
             sizeLimit: {{ .Values.persistence.tmp.sizeLimit }}
+        {{- if .Values.persistence.db.enabled }}
+        - name: db
+          persistentVolumeClaim:
+            claimName: {{ default (printf "%s-db" (include "artifactor.fullname" .)) .Values.persistence.db.existingClaim }}
+        {{- end }}
         {{- if .Values.persistence.enabled }}
         - name: history
           persistentVolumeClaim:

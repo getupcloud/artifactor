@@ -79,6 +79,11 @@ awsEc2MetadataDisabled: true
 # -- Paths inside the pod (the emptyDir is mounted at /data).
 dbDir: /data/db
 historyDir: /data/history
+# -- Base URL of the grype vulnerability DB distribution (latest.json +
+# archive) served by an internal mirror (e.g. for air-gapped clusters or
+# fleets behind a caching proxy); empty = the default anchore endpoint.
+# Passed to the pod as DB_URL (--db-url).
+dbUrl: ""
 
 metrics:
   # -- Export the per-CVE series (artifactor_image_cve and
@@ -148,6 +153,24 @@ persistence:
   # -- Access modes of the created PVC.
   accessModes:
     - ReadWriteOnce
+  # -- Persist the grype vulnerability DB on a PVC instead of the /data
+  # emptyDir, so a pod restart reuses the database instead of
+  # re-downloading ~3.5Gi (the 2h update-check throttle still applies, so
+  # a restart only checks for updates). Also switches the Deployment to
+  # strategy.type: Recreate (RWO volume). Air-gapped clusters additionally
+  # need dbUrl pointing at an internal mirror.
+  db:
+    enabled: false
+    # -- Use an existing PVC for the DB (must already exist in the release
+    # namespace) instead of creating one.
+    existingClaim: ""
+    # -- StorageClass of the created DB PVC (empty = the cluster default).
+    storageClass: ""
+    # -- Requested size of the created DB PVC (the hydrated DB is ~3.5Gi).
+    size: 8Gi
+    # -- Access modes of the created DB PVC.
+    accessModes:
+      - ReadWriteOnce
 
 probes:
   readiness:

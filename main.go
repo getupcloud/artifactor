@@ -112,6 +112,7 @@ func runScanCmd(args []string) {
 		concurrency        = fs.Int("concurrency", envInt("CONCURRENCY", 3), "number of parallel image scans")
 		dbDir              = fs.String("db-dir", envStr("DB_DIR", defaultDBDir()), "grype vulnerability database directory")
 		dbUpdate           = fs.Bool("db-auto-update", envBool("DB_AUTO_UPDATE", true), "download/update the grype vulnerability DB on startup")
+		dbURL              = fs.String("db-url", os.Getenv("DB_URL"), "base URL of the grype vulnerability DB distribution (latest.json + archive), e.g. an internal mirror for air-gapped clusters (empty = the default anchore endpoint)")
 		dbCaCert           = fs.String("db-ca-cert", envStr("DB_CA_CERT", ""), "path to a PEM CA certificate used to verify the grype DB download server (instead of the system roots)")
 		dbDirect           = fs.Bool("grype-db-direct-download", envBool("GRYPE_DB_DIRECT_DOWNLOAD", false), "download the grype vulnerability DB and its metadata directly over HTTP(S), without the grype download library (honors --insecure-skip-tls and --db-ca-cert)")
 		ignoreDB           = fs.Bool("ignore-grype-db-unavailable", envBool("IGNORE_GRYPE_DB_UNAVAILABLE", false), "keep serving when the grype vulnerability DB is unavailable and cannot be downloaded (scans will fail until it is available; without this flag artifactor exits)")
@@ -221,6 +222,7 @@ func runScanCmd(args []string) {
 			Concurrency:     *concurrency,
 			DBAutoUpdate:    *dbUpdate,
 			DBCACert:        *dbCaCert,
+			DBURL:           *dbURL,
 			DBDirect:        *dbDirect,
 			IgnoreDB:        *ignoreDB,
 			Platform:        *platform,
@@ -259,7 +261,7 @@ func runScanCmd(args []string) {
 			allDir:   *exportAll,
 			csvPath:  *exportCSV,
 			tarPath:  *exportTar,
-		}, *dbDir, *dbUpdate, *dbCaCert, *dbDirect, *ignoreDB, *fromSBOM, vexDocs, namespaces, *labelSelector, *platform, *scanTimeout, *concurrency, *ecrAuth, *gcpAuth, *azureAuth, *keepSBOM, *insecure, *goMainPseudo, *goSymbols, *customerName, *clusterName, *openReport)
+		}, *dbDir, *dbUpdate, *dbCaCert, *dbURL, *dbDirect, *ignoreDB, *fromSBOM, vexDocs, namespaces, *labelSelector, *platform, *scanTimeout, *concurrency, *ecrAuth, *gcpAuth, *azureAuth, *keepSBOM, *insecure, *goMainPseudo, *goSymbols, *customerName, *clusterName, *openReport)
 		if err != nil {
 			fatalf("export: %v", err)
 		}
@@ -357,6 +359,7 @@ func runScanCmd(args []string) {
 			Root:           *dbDir,
 			AppVersion:     version,
 			CACert:         *dbCaCert,
+			URL:            *dbURL,
 			DirectDownload: *dbDirect,
 			Insecure:       *insecure,
 			Force:          force,
@@ -479,6 +482,7 @@ func runScanCmd(args []string) {
 			Root:           *dbDir,
 			AppVersion:     version,
 			CACert:         *dbCaCert,
+			URL:            *dbURL,
 			AutoUpdate:     *dbUpdate,
 			DirectDownload: *dbDirect,
 			Insecure:       *insecure,
@@ -661,7 +665,7 @@ func runCatCmd(args []string) {
 
 // runExport implements the --export* flags: prepare the DB, scan every image
 // once, write the requested artifacts, and exit.
-func runExport(ctx context.Context, req exportRequest, dbDir string, dbUpdate bool, dbCaCert string, dbDirect, ignoreDB bool, fromSBOM string, vexDocs []scanner.VexDoc, namespaces []string, labelSelector string, platform string, scanTimeout time.Duration, concurrency int, ecrAuth, gcpAuth, azureAuth, keepSBOM, insecure, goMainPseudo, goSymbols bool, customerName, clusterName, openCmd string) error {
+func runExport(ctx context.Context, req exportRequest, dbDir string, dbUpdate bool, dbCaCert string, dbURL string, dbDirect, ignoreDB bool, fromSBOM string, vexDocs []scanner.VexDoc, namespaces []string, labelSelector string, platform string, scanTimeout time.Duration, concurrency int, ecrAuth, gcpAuth, azureAuth, keepSBOM, insecure, goMainPseudo, goSymbols bool, customerName, clusterName, openCmd string) error {
 	if req.tarPath != "" && req.allDir == "" {
 		return fmt.Errorf("--export-tar requires --export <dir>")
 	}
@@ -684,6 +688,7 @@ func runExport(ctx context.Context, req exportRequest, dbDir string, dbUpdate bo
 		Root:           dbDir,
 		AppVersion:     version,
 		CACert:         dbCaCert,
+		URL:            dbURL,
 		AutoUpdate:     dbUpdate,
 		DirectDownload: dbDirect,
 		Insecure:       insecure,

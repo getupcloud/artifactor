@@ -392,3 +392,35 @@ func TestSetDirectUpdateCheck(t *testing.T) {
 		t.Errorf("last_update_check is not recent: %s", ts)
 	}
 }
+
+func TestDirectUpdateCustomDBURL(t *testing.T) {
+	// --db-url points at an internal mirror: the listing and the archive are
+	// resolved from that base URL (the archive download fails on purpose —
+	// the fixture has no archive; what matters is WHERE the requests go).
+	var gotListing, gotArchive string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/grype/v6/latest.json":
+			gotListing = r.URL.Path
+			fmt.Fprint(w, testListingJSON)
+		case strings.Contains(r.URL.Path, "vulnerability-db_"):
+			gotArchive = r.URL.Path
+			http.NotFound(w, r)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	root := t.TempDir()
+	_, err := directUpdate(DBOptions{Root: root, AppVersion: "test", URL: srv.URL + "/grype"})
+	if err == nil {
+		t.Fatal("expected download error (no archive served)")
+	}
+	if gotListing != "/grype/v6/latest.json" {
+		t.Fatalf("listing fetched from %q, want /grype/v6/latest.json", gotListing)
+	}
+	if !strings.HasPrefix(gotArchive, "/grype/v6/vulnerability-db_") {
+		t.Fatalf("archive fetched from %q, want /grype/v6/vulnerability-db_...", gotArchive)
+	}
+}

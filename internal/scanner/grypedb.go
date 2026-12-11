@@ -17,6 +17,10 @@ type DBOptions struct {
 	AppVersion string // version string sent in the User-Agent header
 	CACert     string // path to a PEM CA certificate used to verify the DB server ("" = system roots)
 	AutoUpdate bool   // download/update the DB when it is missing or outdated
+	// URL is the base URL of the grype DB distribution (latest.json +
+	// archive), e.g. an internal mirror for air-gapped clusters; empty =
+	// the default anchore endpoint (--db-url / DB_URL).
+	URL string
 	// Force bypasses the update check throttle (the 2h last_update_check
 	// TTL): used by manual updates requested from the UI.
 	Force bool
@@ -41,9 +45,10 @@ type DBStatus struct {
 
 // newCurator builds the grype DB curator for dbRoot, configured so that a
 // stale database is preferred over no database and updates come from the
-// default anchore distribution endpoint. A non-empty caCert (path to a PEM
-// file) is used to verify the download server instead of the system roots.
-func newCurator(dbRoot, appVersion, caCert string, force bool) (dbv6.Curator, error) {
+// default anchore distribution endpoint (or dbURL when set, e.g. an
+// internal mirror). A non-empty caCert (path to a PEM file) is used to
+// verify the download server instead of the system roots.
+func newCurator(dbRoot, appVersion, caCert string, force bool, dbURL string) (dbv6.Curator, error) {
 	installGrypeLogger() // show the DB download/update progress via logx
 
 	cfg := installation.DefaultConfig(clio.Identification{Name: "artifactor", Version: appVersion})
@@ -58,6 +63,9 @@ func newCurator(dbRoot, appVersion, caCert string, force bool) (dbv6.Curator, er
 	clientCfg := distribution.DefaultConfig()
 	clientCfg.ID = clio.Identification{Name: "artifactor", Version: appVersion}
 	clientCfg.CACert = caCert
+	if dbURL != "" {
+		clientCfg.LatestURL = dbURL
+	}
 	client, err := distribution.NewClient(clientCfg)
 	if err != nil {
 		return nil, fmt.Errorf("create db client: %w", err)
@@ -72,7 +80,7 @@ func newCurator(dbRoot, appVersion, caCert string, force bool) (dbv6.Curator, er
 func NewProvider(opts DBOptions) (vulnerability.Provider, DBStatus, error) {
 	status := DBStatus{Dir: opts.Root}
 
-	curator, err := newCurator(opts.Root, opts.AppVersion, opts.CACert, opts.Force)
+	curator, err := newCurator(opts.Root, opts.AppVersion, opts.CACert, opts.Force, opts.URL)
 	if err != nil {
 		return nil, status, fmt.Errorf("create db curator: %w", err)
 	}
@@ -111,7 +119,7 @@ func NewProvider(opts DBOptions) (vulnerability.Provider, DBStatus, error) {
 func RefreshDB(opts DBOptions) (updated bool, provider vulnerability.Provider, status DBStatus, err error) {
 	status = DBStatus{Dir: opts.Root}
 
-	curator, err := newCurator(opts.Root, opts.AppVersion, opts.CACert, opts.Force)
+	curator, err := newCurator(opts.Root, opts.AppVersion, opts.CACert, opts.Force, opts.URL)
 	if err != nil {
 		return false, nil, status, fmt.Errorf("create db curator: %w", err)
 	}

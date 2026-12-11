@@ -53,6 +53,12 @@ kubectl port-forward -n artifactor svc/artifactor 8080:8080
 | `persistence.storageClass` | `""` | storage class of the created PVC (empty = the cluster default) |
 | `persistence.size` | `1Gi` | requested size of the created PVC |
 | `persistence.accessModes` | `[ReadWriteOnce]` | access modes of the created PVC |
+| `persistence.db.enabled` | `false` | persist the grype vulnerability DB (`dbDir`) on a PVC so a pod restart reuses it instead of re-downloading ~3.5Gi (the Deployment switches to `Recreate`); see "Persisting the scan history" |
+| `persistence.db.existingClaim` | `""` | use an existing PVC for the DB (must already exist in the release namespace) instead of creating one |
+| `persistence.db.storageClass` | `""` | storage class of the created DB PVC (empty = the cluster default) |
+| `persistence.db.size` | `8Gi` | requested size of the created DB PVC (the hydrated DB is ~3.5Gi) |
+| `persistence.db.accessModes` | `[ReadWriteOnce]` | access modes of the created DB PVC |
+| `dbUrl` | `""` | base URL of an internal mirror of the grype DB distribution (`latest.json` + archive) for air-gapped clusters; empty = the default anchore endpoint |
 | `dbCaCert` | `""` | PEM CA of the grype DB server: creates the ConfigMap, mount and `DB_CA_CERT` |
 | `imagePullSecrets` | `[]` | extra `imagePullSecrets` referenced in the pod spec: names of Secrets that already exist in the release namespace (e.g. from External Secrets or Sealed Secrets) — **recommended** over `imagePullSecret.dockerconfigjson`, which stores credentials in plain text in the release values; only used to pull the artifactor image itself |
 | `imagePullSecret.create` / `.dockerconfigjson` | `false` / `""` | dockerconfigjson Secret (plain JSON; base64-encoded by the chart) |
@@ -123,12 +129,35 @@ helm install artifactor ./chart/artifactor -n artifactor --create-namespace \
 ```
 
 The PVC is mounted **only** at the history directory — the grype
-vulnerability DB stays on the `/data` emptyDir (it is re-downloaded
-anyway). With persistence enabled the Deployment uses
+vulnerability DB stays on the `/data` emptyDir unless `persistence.db`
+is also enabled. With persistence enabled the Deployment uses
 `strategy.type: Recreate`, because a `ReadWriteOnce` volume cannot be
 mounted by two pods during a rolling update (upgrades briefly stop the
 scanner). The pod writes the history as uid/gid 65532 via the
 `podSecurityContext.fsGroup`.
+
+The **grype vulnerability DB** (~3.5 GiB hydrated) can be persisted the
+same way, so a pod restart reuses it instead of re-downloading it (the
+2h update-check throttle still applies, so a restart only checks for
+updates):
+
+```sh
+helm install artifactor ./chart/artifactor -n artifactor --create-namespace \
+  --set persistence.db.enabled=true
+```
+
+Air-gapped clusters (or fleets behind a caching proxy) can additionally
+point the scanner at an **internal mirror** of the DB distribution — an
+HTTP server hosting `latest.json` and the archive under the same layout
+as `https://grype.anchore.io/databases`:
+
+```sh
+helm install artifactor ./chart/artifactor -n artifactor --create-namespace \
+  --set dbUrl=http://grype-mirror.internal/databases
+```
+
+`dbUrl` is passed to the pod as `DB_URL` (`--db-url`) and is honored by
+both the grype download library and the direct downloader.
 
 Examples:
 

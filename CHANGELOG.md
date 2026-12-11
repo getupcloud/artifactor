@@ -12,6 +12,10 @@ release gets a section below; notable features are added to the
   `existingClaim`, `storageClass`, `size`, `accessModes`), mounted only
   at `historyDir` with `strategy.type: Recreate`, so the history and its
   CVE trend chart survive pod replacement (#3)
+- Chart: optional PVC for the grype DB (`persistence.db.*`) so pod
+  restarts reuse the ~3.5Gi database instead of re-downloading it, and
+  `dbUrl`/`DB_URL` (`--db-url`) pointing at an internal mirror of the DB
+  distribution for air-gapped clusters (#32)
 - CVSS and severity source per CVE: `cvss` vectors (with NVD fallback)
   and `severitySource` (namespace + derived-from-CVSS flag) in the API,
   CSV and CVE detail view; READMEs document the vendor-severity-first /

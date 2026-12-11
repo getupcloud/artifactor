@@ -19,3 +19,25 @@ spec:
   storageClassName: {{ . | quote }}
   {{- end }}
 {{- end }}
+{{- if and .Values.persistence.db.enabled (not .Values.persistence.db.existingClaim) }}
+# Persistent volume for the grype vulnerability DB (DB_DIR): a pod restart
+# reuses the database instead of re-downloading ~3.5Gi (the 2h update-check
+# throttle still applies). The pod writes it as uid/gid 65532 (the
+# podSecurityContext fsGroup).
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "artifactor.fullname" . }}-db
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "artifactor.labels" . | nindent 4 }}
+spec:
+  accessModes:
+    {{- toYaml .Values.persistence.db.accessModes | nindent 4 }}
+  resources:
+    requests:
+      storage: {{ .Values.persistence.db.size }}
+  {{- with .Values.persistence.db.storageClass }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+{{- end }}

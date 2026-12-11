@@ -206,6 +206,7 @@ Artifactor accepts **VEX documents** (**OpenVEX** or **CSAF**) that mark CVEs as
 | `--scan-on-start` | `SCAN_ON_START` | `false` | runs one scan as soon as the grype DB is ready, instead of waiting for the "Scan now" button (the deployment and the Helm chart set `SCAN_ON_START=true`; the `--scan-interval` ticker still applies) |
 | `--concurrency` | `CONCURRENCY` | `3` | parallel scans |
 | `--db-dir` | `DB_DIR` | user cache | grype vulnerability database directory |
+| `--db-url` | `DB_URL` | empty (the anchore endpoint) | base URL of the grype DB distribution (`latest.json` + archive), e.g. an internal mirror for air-gapped clusters |
 | `--db-auto-update` | `DB_AUTO_UPDATE` | `true` | downloads/updates the grype DB at startup |
 | `--grype-db-direct-download` | `GRYPE_DB_DIRECT_DOWNLOAD` | `false` | downloads the grype DB and its metadata (`latest.json` + file) directly over HTTP(S), without grype's download library; honors `--insecure-skip-tls` and `--db-ca-cert` |
 | `--ignore-grype-db-unavailable` | `IGNORE_GRYPE_DB_UNAVAILABLE` | `false` | keeps serving when the grype DB is unavailable and could not be downloaded (scans fail until it becomes available); without the flag, artifactor exits |
@@ -323,5 +324,5 @@ The Helm chart supports a **namespaced RBAC mode** (`rbac.scope=namespaced`) tha
 ## Known limitations
 
 - Images hosted in registries without a network route from the scanner Pod get status `error`.
-- The first grype vulnerability database download requires internet access (or provide an existing database via `--db-dir` + `--db-auto-update=false`). If there is no usable database and the download fails, the process exits (use `--ignore-grype-db-unavailable` to keep serving anyway).
+- The first grype vulnerability database download requires internet access (or provide an existing database via `--db-dir` + `--db-auto-update=false`). If there is no usable database and the download fails, the process exits (use `--ignore-grype-db-unavailable` to keep serving anyway). The database is ~3.5 GiB on disk: on the installed deployment it lives on an emptyDir and is re-downloaded on every pod restart — persist it on a PVC with the chart's `persistence.db` (see the chart README), or point `--db-url`/`DB_URL` at an internal mirror for air-gapped clusters.
 - `credHelpers`/`credStore` credentials (external docker clients) do not apply; only the content of the secrets is used.

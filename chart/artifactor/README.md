@@ -48,6 +48,11 @@ kubectl port-forward -n artifactor svc/artifactor 8080:8080
 | `containerSecurityContext` | `allowPrivilegeEscalation`/`readOnlyRootFilesystem` `true`, `capabilities.drop ALL` | container-level security context (read-only root filesystem; writable space lives in the `/data` and `/tmp` emptyDirs) |
 | `persistence.data.sizeLimit` | `8Gi` | size limit of the `/data` emptyDir (grype DB ~3.5Gi + scan history) |
 | `persistence.tmp.sizeLimit` | `4Gi` | size limit of the `/tmp` emptyDir (image layers and temp files of syft/grype and VEX uploads) |
+| `persistence.enabled` | `false` | persist the scan history (`historyDir`) on a PVC so it survives pod replacement (the Deployment switches to `Recreate`); see "Persisting the scan history" |
+| `persistence.existingClaim` | `""` | use an existing PVC (must already exist in the release namespace) instead of creating one |
+| `persistence.storageClass` | `""` | storage class of the created PVC (empty = the cluster default) |
+| `persistence.size` | `1Gi` | requested size of the created PVC |
+| `persistence.accessModes` | `[ReadWriteOnce]` | access modes of the created PVC |
 | `dbCaCert` | `""` | PEM CA of the grype DB server: creates the ConfigMap, mount and `DB_CA_CERT` |
 | `imagePullSecrets` | `[]` | extra `imagePullSecrets` referenced in the pod spec: names of Secrets that already exist in the release namespace (e.g. from External Secrets or Sealed Secrets) — **recommended** over `imagePullSecret.dockerconfigjson`, which stores credentials in plain text in the release values; only used to pull the artifactor image itself |
 | `imagePullSecret.create` / `.dockerconfigjson` | `false` / `""` | dockerconfigjson Secret (plain JSON; base64-encoded by the chart) |
@@ -98,6 +103,32 @@ helm upgrade artifactor ./chart/artifactor -n artifactor \
   --set resources.requests.ephemeral-storage=8Gi \
   --set resources.limits.ephemeral-storage=24Gi
 ```
+
+## Persisting the scan history
+
+By default the scan history (`HISTORY_DIR`, `/data/history`) lives on the
+`/data` emptyDir: it survives container restarts but **dies with the
+pod** (rollouts, node drains, evictions) — so the CVE trend chart rarely
+covers more than a few days. Enable `persistence` to keep it on a PVC:
+
+```sh
+# let the chart create a PVC for the history
+helm install artifactor ./chart/artifactor -n artifactor --create-namespace \
+  --set persistence.enabled=true
+
+# or reuse a PVC that already exists (e.g. provisioned by an operator)
+helm install artifactor ./chart/artifactor -n artifactor --create-namespace \
+  --set persistence.enabled=true \
+  --set persistence.existingClaim=artifactor-history
+```
+
+The PVC is mounted **only** at the history directory — the grype
+vulnerability DB stays on the `/data` emptyDir (it is re-downloaded
+anyway). With persistence enabled the Deployment uses
+`strategy.type: Recreate`, because a `ReadWriteOnce` volume cannot be
+mounted by two pods during a rolling update (upgrades briefly stop the
+scanner). The pod writes the history as uid/gid 65532 via the
+`podSecurityContext.fsGroup`.
 
 Examples:
 

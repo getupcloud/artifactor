@@ -1,0 +1,21 @@
+{{- if and .Values.persistence.enabled (not .Values.persistence.existingClaim) }}
+# Persistent volume for the scan history (HISTORY_DIR): survives pod
+# replacement, unlike the /data emptyDir. The pod writes it as uid/gid 65532
+# (the podSecurityContext fsGroup).
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "artifactor.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "artifactor.labels" . | nindent 4 }}
+spec:
+  accessModes:
+    {{- toYaml .Values.persistence.accessModes | nindent 4 }}
+  resources:
+    requests:
+      storage: {{ .Values.persistence.size }}
+  {{- with .Values.persistence.storageClass }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+{{- end }}

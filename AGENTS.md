@@ -170,7 +170,13 @@
   e `/tmp` (`TMPDIR=/tmp`, `sizeLimit` 4Gi — `persistence.tmp.sizeLimit`;
   as camadas de imagem e temp files do syft/grype e dos uploads VEX vão
   para `/tmp`); o container declara `ephemeral-storage` request 4Gi /
-  limit 12Gi para o scheduler contabilizar os emptyDirs. RBAC:
+  limit 12Gi para o scheduler contabilizar os emptyDirs. Persistência do
+  histórico: `persistence.enabled` (default `false`) cria um PVC (ou usa
+  `persistence.existingClaim`) montado **só** em `historyDir` — o
+  histórico sobrevive à troca do pod; `storageClass`/`size`/
+  `accessModes` configuram o PVC e o Deployment muda para
+  `strategy.type: Recreate` (RWO não monta em dois pods no rolling
+  update; issue #3). RBAC:
   `rbac.create=false` não renderiza nenhum objeto de RBAC (pré-
   provisionado externamente); `rbac.scope=cluster` (default,
   ClusterRole cluster-wide com serviceaccounts/secrets em todos os
@@ -477,7 +483,10 @@
   polling (já implementado).
 - Fontes de imagem apenas-registry: imagens inalcançáveis ficam com status
   error (sem fallback kubelet/node-runtime ainda).
-- Relatórios são em memória; reiniciar o servidor perde resultados.
+- Relatórios são em memória; reiniciar o servidor perde resultados. O
+  **histórico de scans** (`--history-dir`) é a exceção: fica em disco e
+  sobrevive a restarts do container (emptyDir `/data`); no chart, com
+  `persistence.enabled` num PVC, sobrevive também à troca do pod (issue #3).
 - Sandbox: `go test` com `-count=1`; tag integration não coberta pelo
   `go vet` comum; a ferramenta grep pode quebrar após resets (usar grep do
   bash).

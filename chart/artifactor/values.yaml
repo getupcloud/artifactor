@@ -122,7 +122,8 @@ containerSecurityContext:
   readOnlyRootFilesystem: true
 
 # -- Size limits of the writable emptyDirs (the grype DB + history live in
-# /data; image layers and temp files of syft/grype and VEX uploads go to /tmp).
+# /data; image layers and temp files of syft/grype and VEX uploads go to /tmp),
+# plus an optional PVC for the scan history (survives pod replacement).
 persistence:
   data:
     # -- Size limit of the /data emptyDir (grype DB ~3.5Gi + scan history).
@@ -130,6 +131,23 @@ persistence:
   tmp:
     # -- Size limit of the /tmp emptyDir (image layers and temp files).
     sizeLimit: 4Gi
+  # -- Persist the scan history (HISTORY_DIR) on a PVC instead of the
+  # /data emptyDir, so the history and its CVE trend chart survive pod
+  # replacement (rollouts, node drains, evictions). When enabled the
+  # Deployment switches to strategy.type: Recreate — an RWO volume cannot
+  # be mounted by two pods during a rolling update. The grype DB stays on
+  # the /data emptyDir (it is re-downloaded anyway).
+  enabled: false
+  # -- Use an existing PVC (must already exist in the release namespace)
+  # instead of creating one.
+  existingClaim: ""
+  # -- StorageClass of the created PVC (empty = the cluster default).
+  storageClass: ""
+  # -- Requested size of the created PVC.
+  size: 1Gi
+  # -- Access modes of the created PVC.
+  accessModes:
+    - ReadWriteOnce
 
 probes:
   readiness:

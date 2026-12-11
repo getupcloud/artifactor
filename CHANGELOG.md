@@ -8,6 +8,10 @@ release gets a section below; notable features are added to the
 
 ### Added
 
+- Chart: optional PVC for the scan history (`persistence.enabled`,
+  `existingClaim`, `storageClass`, `size`, `accessModes`), mounted only
+  at `historyDir` with `strategy.type: Recreate`, so the history and its
+  CVE trend chart survive pod replacement (#3)
 - CVSS and severity source per CVE: `cvss` vectors (with NVD fallback)
   and `severitySource` (namespace + derived-from-CVSS flag) in the API,
   CSV and CVE detail view; READMEs document the vendor-severity-first /

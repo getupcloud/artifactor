@@ -206,7 +206,7 @@ Artifactor acepta **documentos VEX** (**OpenVEX** o **CSAF**) que marcan CVEs co
 | `--scan-interval` | `SCAN_INTERVAL` | `0` | intervalo de reescaneo automático (`0` lo desactiva) |
 | `--scan-on-start` | `SCAN_ON_START` | `false` | ejecuta un escaneo en cuanto la DB de grype está lista, en lugar de esperar al botón "Scan now" (el deployment y el chart de Helm usan `SCAN_ON_START=true`; el ticker de `--scan-interval` sigue aplicando) |
 | `--concurrency` | `CONCURRENCY` | `3` | escaneos en paralelo |
-| `--db-dir` | `DB_DIR` | caché del usuario | directorio de la base de datos de vulnerabilidades de grype |
+| `--db-dir` | `DB_DIR` | el directorio del propio grype (`~/.cache/grype/db` en Linux, vía caché del usuario) | directorio de la base de datos de vulnerabilidades de grype (por defecto usa el mismo directorio del CLI grype, reutilizando una base existente) |
 | `--db-url` | `DB_URL` | vacío (endpoint de anchore) | URL base de la distribución de la base de grype (`latest.json` + archivo), p. ej. un mirror interno para clusters air-gapped |
 | `--state-dir` | `STATE_DIR` | vacío (desactivado) | guarda los resultados del escaneo (`state.json`) en este directorio tras cada escaneo exitoso y los restaura al arrancar, para que un reinicio sirva los últimos resultados sin escanear (el deployment instalado usa `/data/state`) |
 | `--leader-election` | `LEADER_ELECTION` | `false` (`true` en el deployment instalado) | elige un único líder de escaneo entre réplicas mediante un Lease de Kubernetes: solo el líder escanea; las réplicas no líder sirven el estado restaurado y rechazan disparos de escaneo |

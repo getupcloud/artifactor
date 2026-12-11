@@ -6,6 +6,13 @@ release gets a section below; notable features are added to the
 
 ## [Unreleased]
 
+### Changed
+
+- Default `--db-dir` is now the grype CLI's own database directory
+  (`~/.cache/grype/db` on Linux, via the user cache dir), so an existing
+  grype database is reused instead of downloaded a second time; the
+  deployment and `--in-cluster` keep their explicit `/data/db` paths
+
 ### Added
 
 - Persisted scan state (`--state-dir`/`STATE_DIR`, `/data/state` on the

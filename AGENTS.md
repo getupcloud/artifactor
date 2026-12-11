@@ -357,7 +357,10 @@
   (GKE Workload Identity), `--azure-auth` (Entra Workload ID),
   `--insecure-skip-tls` (registries, refresh do names.json e downloads
   diretos do DB).
-- Banco: `--db-dir`, `--db-auto-update`, `--db-refresh-interval`,
+- Banco: `--db-dir` (default = o diretório do próprio grype CLI,
+  `~/.cache/grype/db` via `os.UserCacheDir()` — reusa um banco já baixado
+  pelo grype; fallback `$HOME/.cache/grype/db`, depois `grype-db`),
+  `--db-auto-update`, `--db-refresh-interval`,
   `--db-ca-cert <pem>`, `--grype-db-direct-download`,
   `--ignore-grype-db-unavailable` e `--db-url`/`DB_URL` (base URL da
   distribuição do banco — mirror interno p/ air-gapped; vale para o

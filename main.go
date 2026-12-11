@@ -1062,6 +1062,10 @@ func splitNamespaces(csv string) []string {
 	return out
 }
 
+// defaultDBDir is the default --db-dir: the grype CLI's own database
+// directory (~/.cache/grype/db on Linux), so an existing grype database is
+// reused instead of downloaded a second time. Mirrors the grype CLI default
+// (the user cache dir, falling back to $HOME/.cache).
 // podNamespace returns the namespace of the pod (in-cluster service
 // account); empty when not running in a pod.
 func podNamespace() string {
@@ -1086,7 +1090,10 @@ func podIdentity() string {
 
 func defaultDBDir() string {
 	if dir, err := os.UserCacheDir(); err == nil {
-		return filepath.Join(dir, "artifactor", "db")
+		return filepath.Join(dir, "grype", "db")
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		return filepath.Join(home, ".cache", "grype", "db")
 	}
 	return "grype-db"
 }

@@ -206,7 +206,7 @@ Artifactor accepts **VEX documents** (**OpenVEX** or **CSAF**) that mark CVEs as
 | `--scan-interval` | `SCAN_INTERVAL` | `0` | automatic rescan interval (`0` disables) |
 | `--scan-on-start` | `SCAN_ON_START` | `false` | runs one scan as soon as the grype DB is ready, instead of waiting for the "Scan now" button (the deployment and the Helm chart set `SCAN_ON_START=true`; the `--scan-interval` ticker still applies) |
 | `--concurrency` | `CONCURRENCY` | `3` | parallel scans |
-| `--db-dir` | `DB_DIR` | user cache | grype vulnerability database directory |
+| `--db-dir` | `DB_DIR` | grype's own DB dir (`~/.cache/grype/db` on Linux, via the user cache dir) | grype vulnerability database directory (defaults to the directory the grype CLI uses, so an existing grype database is reused) |
 | `--db-url` | `DB_URL` | empty (the anchore endpoint) | base URL of the grype DB distribution (`latest.json` + archive), e.g. an internal mirror for air-gapped clusters |
 | `--state-dir` | `STATE_DIR` | empty (disabled) | save the scan results (`state.json`) in this directory after each successful scan and restore them at startup, so a restart serves the last results without a scan (the installed deployment uses `/data/state`) |
 | `--leader-election` | `LEADER_ELECTION` | `false` (`true` on the installed deployment) | elect a single scan leader among replicas via a Kubernetes Lease: only the leader runs scans; non-leader replicas serve the restored state and reject scan triggers |

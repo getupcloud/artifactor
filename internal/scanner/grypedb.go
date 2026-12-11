@@ -2,13 +2,21 @@ package scanner
 
 import (
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/anchore/clio"
+	"github.com/anchore/grype/grype"
 	dbv6 "github.com/anchore/grype/grype/db/v6"
 	"github.com/anchore/grype/grype/db/v6/distribution"
 	"github.com/anchore/grype/grype/db/v6/installation"
+	"github.com/anchore/grype/grype/event"
+	"github.com/anchore/grype/grype/event/parsers"
 	"github.com/anchore/grype/grype/vulnerability"
+	"github.com/wagoodman/go-partybus"
+	"github.com/wagoodman/go-progress"
+
+	"github.com/getupcloud/artifactor/internal/logx"
 )
 
 // DBOptions configures the preparation of the grype vulnerability database.
@@ -90,7 +98,7 @@ func NewProvider(opts DBOptions) (vulnerability.Provider, DBStatus, error) {
 		if opts.DirectDownload {
 			_, updateErr = directUpdate(opts)
 		} else {
-			_, updateErr = curator.Update()
+			_, updateErr = curatorUpdate(curator)
 		}
 		if updateErr != nil {
 			status.Error = fmt.Sprintf("db update: %v", updateErr)
@@ -127,7 +135,7 @@ func RefreshDB(opts DBOptions) (updated bool, provider vulnerability.Provider, s
 	if opts.DirectDownload {
 		updated, err = directUpdate(opts)
 	} else {
-		updated, err = curator.Update()
+		updated, err = curatorUpdate(curator)
 	}
 	if err != nil {
 		status.Error = fmt.Sprintf("db update: %v", err)
@@ -147,4 +155,82 @@ func RefreshDB(opts DBOptions) (updated bool, provider vulnerability.Provider, s
 	}
 
 	return updated, dbv6.NewVulnerabilityProvider(reader), status, nil
+}
+
+// curatorUpdate runs curator.Update() with a stage watcher attached: the
+// grype curator reports its update phases (including the hydration, which
+// takes minutes on a fresh database and would otherwise be silent) on the
+// event bus, not through its logger.
+func curatorUpdate(curator dbv6.Curator) (bool, error) {
+	stop := watchDBUpdate()
+	defer stop()
+	return curator.Update()
+}
+
+// watchDBUpdate subscribes to grype's vulnerability DB update event and
+// logs the hydration phase as it happens. The returned stop function
+// detaches the watcher (idempotent; the next update installs its own bus).
+func watchDBUpdate() (stop func()) {
+	bus := partybus.NewBus()
+	sub := bus.Subscribe(event.UpdateVulnerabilityDatabase)
+	grype.SetBus(bus)
+	stopCh := make(chan struct{})
+	go func() {
+		defer sub.Unsubscribe()
+		for {
+			select {
+			case <-stopCh:
+				return
+			case e := <-sub.Events():
+				prog, err := parsers.ParseUpdateVulnerabilityDatabase(e)
+				if err != nil {
+					continue
+				}
+				logDBUpdateStages(prog, stopCh)
+			}
+		}
+	}()
+	var once sync.Once
+	return func() { once.Do(func() { close(stopCh) }) }
+}
+
+// dbUpdateStagePollInterval is how often the DB update stage watcher polls
+// the curator's stage. It is a var so tests can shrink it.
+var dbUpdateStagePollInterval = time.Second
+
+// logDBUpdateStages polls the stage of one DB update (the library stores it
+// on an AtomicStage without a change channel) and logs the hydration phase:
+// "hydrating vulnerability database ..." when it starts and the elapsed
+// time once the stage moves on or the update completes.
+func logDBUpdateStages(prog progress.StagedProgressable, stop <-chan struct{}) {
+	var hydratingSince time.Time
+	seen := map[string]bool{}
+	ticker := time.NewTicker(dbUpdateStagePollInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-stop:
+			return
+		case <-ticker.C:
+			if stage := prog.Stage(); !seen[stage] {
+				seen[stage] = true
+				switch stage {
+				case "hydrating":
+					hydratingSince = time.Now()
+					logx.Infof("hydrating vulnerability database ...")
+				case "hashing":
+					if !hydratingSince.IsZero() {
+						logx.Infof("vulnerability DB hydrated in %s", time.Since(hydratingSince).Round(time.Second))
+						hydratingSince = time.Time{}
+					}
+				}
+			}
+			if progress.IsCompleted(prog) {
+				if !hydratingSince.IsZero() {
+					logx.Infof("vulnerability DB hydrated in %s", time.Since(hydratingSince).Round(time.Second))
+				}
+				return
+			}
+		}
+	}
 }

@@ -432,6 +432,14 @@
   bem-sucedido e o check é pulado (sem rede) dentro da janela. O botão 🗘 no
   chip do DB (`POST /api/db/update`) força o check (`DBOptions.Force`:
   download direto pula o gate; curator usa `UpdateCheckMaxFrequency=0`).
+- A fase de **hydration** é logada nos dois caminhos: o download direto loga
+  `hydrating vulnerability database ...` antes do `dbv6.Hydrater()`; o
+  caminho do curator reporta as fases só no event bus (partybus) — um
+  watcher (`watchDBUpdate`/`logDBUpdateStages` em `grypedb.go`, via
+  `grype.SetBus` + `parsers.ParseUpdateVulnerabilityDatabase`) assina o
+  evento `UpdateVulnerabilityDatabase` e loga o início da hidratação e o
+  tempo gasto ao terminar (a rehidratação do `Reader()` já loga
+  "rehydrating DB" pela lib).
 
 ## 7. Scan in-cluster (`scan --in-cluster`)
 

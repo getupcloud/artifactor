@@ -33,6 +33,10 @@ rules:
   - apiGroups: ["apps"]
     resources: ["replicasets"]
     verbs: ["list", "get"]
+  # to resolve the Job -> CronJob owner chain of pods
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["list", "get"]
   # to elect the scan leader among replicas (coordination lease)
   - apiGroups: ["coordination.k8s.io"]
     resources: ["leases"]

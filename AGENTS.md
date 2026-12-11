@@ -41,7 +41,10 @@
 - `internal/k8s/` — wrapper do client (discovery, pull secrets, cadeia de
   owners), `podops.go` (apply/delete de objetos, helpers de pod, exec);
   `NewFromKubeconfig`/`KubeconfigContexts` (clients a partir de conteúdo de
-  kubeconfig).
+  kubeconfig). O `Discover` resolve a cadeia de owners dos pods
+  (ReplicaSet → Deployment e Job → CronJob, listando replicasets e jobs),
+  então as instances carregam o workload de topo
+  (`deployment/x`, `cronjob/x`…).
 - `internal/clusters/` — registro de clusters em memória para o SPA
   (cluster do startup + kubeconfigs colados na UI; o conteúdo dos
   kubeconfigs nunca sai do processo) + a seleção de **namespaces**
@@ -62,7 +65,18 @@
   (só CVEs do catálogo KEV da CISA) e `epssMin=0..1` valem também no
   CSV),
   `/api/scan/cancel` (cancela o scan em andamento; imagens "scanning"
-  voltam a "queued"), `/api/db/update` (força um update do banco em
+  voltam a "queued"), `/api/affected-resources` (objetos de workload
+  afetados pelas CVEs filtradas — mesmos filtros de `/api/cves`;
+  `{url, objects:[{namespace,kind,name,cves:[{id,severity}]}]}`; kinds
+  deployment/statefulset/daemonset/replicaset/job/cronjob, sem pods;
+  dedup por ID de CVE com maior severidade; a dedup RS→Deploy e
+  Job→CronJob vem da descoberta; o filtro `image` restringe aos
+  workloads que rodam essa imagem; cada CVE inclui `cvss`/`epss`/
+  `epssPercentile`/`severitySource` **por padrão** — `detail=0` deixa a
+  resposta enxuta; a UI pede `detail=0` e um checkbox no diálogo liga os
+  detalhes, exibidos numa tabela por CVE (colunas Severity/CVE/CVSS/
+  EPSS/Severity Source com títulos),
+  inclusive offline), `/api/db/update` (força um update do banco em
   background, ignorando o TTL de 2h; 409 com update em andamento) e
   `/api/vex` (a list inclui os docs `--vex` do
   startup + uploads; add/remove/download de uploads e download dos docs do
@@ -189,7 +203,7 @@
   `rbac.create=false` não renderiza nenhum objeto de RBAC (pré-
   provisionado externamente); `rbac.scope=cluster` (default,
   ClusterRole cluster-wide com serviceaccounts/secrets em todos os
-  namespaces) ou `namespaced` (ClusterRole só com pods/replicasets +
+  namespaces) ou `namespaced` (ClusterRole só com pods/replicasets/jobs +
   `Role`/`RoleBinding` por namespace de `rbac.namespaces` com get em
   serviceaccounts/secrets, env `NAMESPACE=<lista>`; lista vazia falha
   o render — template `role.yaml`). Os objetos **cluster-scoped**
@@ -593,6 +607,11 @@
   na cluster bar — picker multi-select que limita o scan aos
   namespaces escolhidos (intersecção com `--namespace`; reset ao
   trocar cluster/context; `namespaces` get/list no ClusterRole),
+  botão/diálogo "Affected Resources" na barra de filtros (recursos de
+  workload afetados pelas CVEs filtradas — lista expansível por
+  `kind/name` + namespace com as CVEs; URL do endpoint `/api/affected-resources`
+  no topo do diálogo; funciona offline no snapshot/histórico;
+  `jobs` get/list no ClusterRole),
   estado persistido (`--state-dir`/`STATE_DIR` com `state.json` atômico,
   restore no startup marcado "restored", docs VEX incluídos) + leader
   election nas instalações (`--leader-election`/`LEADER_ELECTION`, Lease

@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
@@ -15,6 +16,7 @@ func ctrl(controller bool, kind, name string) metav1.OwnerReference {
 
 func TestControllerFor(t *testing.T) {
 	rsOwners := map[string]string{"web/nginx-abc123": "deployment/nginx"}
+	jobOwners := map[string]string{"batch/migrate-123": "cronjob/migrate"}
 
 	cases := []struct {
 		name string
@@ -33,9 +35,12 @@ func TestControllerFor(t *testing.T) {
 		{"daemonset direct",
 			&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "p", Namespace: "kube-system", OwnerReferences: []metav1.OwnerReference{ctrl(true, "DaemonSet", "kube-proxy")}}},
 			"daemonset/kube-proxy"},
-		{"job direct",
-			&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "p", Namespace: "batch", OwnerReferences: []metav1.OwnerReference{ctrl(true, "Job", "migrate")}}},
-			"job/migrate"},
+		{"job resolves to cronjob",
+			&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "p", Namespace: "batch", OwnerReferences: []metav1.OwnerReference{ctrl(true, "Job", "migrate-123")}}},
+			"cronjob/migrate"},
+		{"unknown job falls back to itself",
+			&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "p", Namespace: "batch", OwnerReferences: []metav1.OwnerReference{ctrl(true, "Job", "other")}}},
+			"job/other"},
 		{"no controller owner -> pod itself",
 			&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "bare", Namespace: "ns"}},
 			"pod/bare"},
@@ -44,7 +49,7 @@ func TestControllerFor(t *testing.T) {
 			"pod/p2"},
 	}
 	for _, tc := range cases {
-		if got := controllerFor(tc.pod, rsOwners); got != tc.want {
+		if got := controllerFor(tc.pod, rsOwners, jobOwners); got != tc.want {
 			t.Errorf("%s: controllerFor = %q, want %q", tc.name, got, tc.want)
 		}
 	}
@@ -154,6 +159,44 @@ func TestDiscoverLabelSelector(t *testing.T) {
 	}
 	if len(disc.Images) != 1 || disc.Images[0] != "img-a:1" {
 		t.Fatalf("selector+namespace images = %v, want [img-a:1]", disc.Images)
+	}
+}
+
+func TestDiscoverJobOwnerChain(t *testing.T) {
+	// a pod owned by a Job owned by a CronJob reports the CronJob as its
+	// controller; a standalone Job reports itself
+	controller := true
+	cs := fake.NewSimpleClientset(
+		&corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Name: "p1", Namespace: "batch", OwnerReferences: []metav1.OwnerReference{ctrl(true, "Job", "cron-migrate-123")}},
+			Spec:       corev1.PodSpec{Containers: []corev1.Container{{Image: "img-a:1"}}},
+		},
+		&corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Name: "p2", Namespace: "batch", OwnerReferences: []metav1.OwnerReference{ctrl(true, "Job", "once-off")}},
+			Spec:       corev1.PodSpec{Containers: []corev1.Container{{Image: "img-b:1"}}},
+		},
+		&batchv1.Job{
+			ObjectMeta: metav1.ObjectMeta{Name: "cron-migrate-123", Namespace: "batch",
+				OwnerReferences: []metav1.OwnerReference{{APIVersion: "batch/v1", Kind: "CronJob", Name: "migrate", Controller: &controller}}},
+		},
+		&batchv1.Job{
+			ObjectMeta: metav1.ObjectMeta{Name: "once-off", Namespace: "batch"},
+		},
+	)
+	c := &Client{cs: cs}
+	disc, err := c.Discover(context.Background(), nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]Instance{
+		"img-a:1": {Namespace: "batch", Controller: "cronjob/migrate"},
+		"img-b:1": {Namespace: "batch", Controller: "job/once-off"},
+	}
+	for img, wantInst := range want {
+		insts := disc.Instances[img]
+		if len(insts) != 1 || insts[0] != wantInst {
+			t.Errorf("instances of %s = %v, want [%v]", img, insts, wantInst)
+		}
 	}
 }
 

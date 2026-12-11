@@ -1810,3 +1810,223 @@ func TestVexStartupDocs(t *testing.T) {
 		t.Fatalf("vex list after upload = %s", rec.Body.String())
 	}
 }
+
+func affectedStore(t *testing.T) *scanner.Store {
+	t.Helper()
+	store := scanner.NewStore()
+	store.SetImages([]string{"a:1", "b:1"})
+	store.Put(scanner.Result{
+		Image: "a:1", Status: scanner.StatusScanned,
+		Instances: []k8s.Instance{
+			{Namespace: "web", Controller: "deployment/app"},
+			{Namespace: "web", Controller: "replicaset/app-bare"},
+			{Namespace: "web", Controller: "pod/ignored"},
+			{Namespace: "web", Controller: "malformed"},
+		},
+		Cves: []scanner.CVE{
+			{ID: "CVE-2024-0001", Severity: "critical", PackageName: "libssl3", PackageVersion: "3.0.11",
+				EPSS: 0.9, EPSSPercentile: 0.95,
+				Cvss: []scanner.CvssEntry{
+					{Source: "nvd@nist.gov", Version: "3.1", Vector: "CVSS:3.1/AV:N/AC:L", BaseScore: 9.8},
+				},
+				SeveritySource: &scanner.SeveritySource{Namespace: "nvd:cpe", FromCVSS: true}},
+			// same CVE in two packages with different severities: the
+			// highest severity must win in the object list (and provide
+			// the detail fields with detail=1)
+			{ID: "CVE-2024-0002", Severity: "medium", PackageName: "nginx", PackageVersion: "1.25", EPSS: 0.1},
+			{ID: "CVE-2024-0002", Severity: "high", PackageName: "nginx", PackageVersion: "1.26",
+				EPSS: 0.7, SeveritySource: &scanner.SeveritySource{Namespace: "github:language:go"}},
+		},
+	})
+	store.Put(scanner.Result{
+		Image: "b:1", Status: scanner.StatusScanned,
+		Instances: []k8s.Instance{
+			{Namespace: "web", Controller: "deployment/app"},
+			{Namespace: "web", Controller: "cronjob/cleanup"},
+		},
+		Cves: []scanner.CVE{
+			{ID: "CVE-2024-0002", Severity: "medium", PackageName: "libc", PackageVersion: "2.36"},
+		},
+	})
+	return store
+}
+
+func getAffected(t *testing.T, h http.Handler, path string) map[string]any {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, path, nil)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET %s -> %d: %s", path, rec.Code, rec.Body.String())
+	}
+	var out map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatalf("GET %s: bad JSON: %v (%s)", path, err, rec.Body.String())
+	}
+	return out
+}
+
+func objectCVEIDs(t *testing.T, obj map[string]any) []string {
+	t.Helper()
+	ids := []string{}
+	for _, c := range obj["cves"].([]any) {
+		ids = append(ids, c.(map[string]any)["id"].(string))
+	}
+	return ids
+}
+
+func TestAffectedResources(t *testing.T) {
+	srv := New(Options{Store: affectedStore(t), SPA: []byte("<!-- EXPORT_DATA -->"), Mode: "test"})
+
+	// aggregation: only the supported kinds appear (pod/ and malformed
+	// controllers are ignored), ordered by namespace, kind priority, name;
+	// CVEs are deduplicated per object with the highest severity winning
+	payload := getAffected(t, srv.Handler(), "/api/affected-resources")
+	if payload["url"] != "/api/affected-resources" {
+		t.Fatalf("url = %v", payload["url"])
+	}
+	objects := payload["objects"].([]any)
+	if len(objects) != 3 {
+		t.Fatalf("objects = %v, want 3", payload["objects"])
+	}
+	first := objects[0].(map[string]any)
+	if first["kind"] != "deployment" || first["name"] != "app" || first["namespace"] != "web" {
+		t.Fatalf("objects[0] = %v", first)
+	}
+	want := []string{"CVE-2024-0001", "CVE-2024-0002"}
+	if got := objectCVEIDs(t, first); len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
+		t.Fatalf("deployment cves = %v, want %v", got, want)
+	}
+	if got := first["cves"].([]any)[0].(map[string]any)["severity"]; got != "critical" {
+		t.Fatalf("first cve severity = %v, want critical", got)
+	}
+	if got := first["cves"].([]any)[1].(map[string]any)["severity"]; got != "high" {
+		t.Fatalf("second cve severity = %v, want high (max severity wins)", got)
+	}
+	second := objects[1].(map[string]any)
+	if second["kind"] != "replicaset" || second["name"] != "app-bare" {
+		t.Fatalf("objects[1] = %v", second)
+	}
+	third := objects[2].(map[string]any)
+	if third["kind"] != "cronjob" || third["name"] != "cleanup" {
+		t.Fatalf("objects[2] = %v", third)
+	}
+
+	// the image filter restricts the resources to the workloads running
+	// that image (a CVE row lists every image containing it, so without
+	// the restriction the resources of other images would leak in)
+	payload = getAffected(t, srv.Handler(), "/api/affected-resources?image=a:1")
+	if payload["url"] != "/api/affected-resources?image=a%3A1" {
+		t.Fatalf("url with image = %v", payload["url"])
+	}
+	objects = payload["objects"].([]any)
+	if len(objects) != 2 {
+		t.Fatalf("image=a:1 objects = %v, want 2", payload["objects"])
+	}
+	if objects[0].(map[string]any)["name"] != "app" || objects[1].(map[string]any)["name"] != "app-bare" {
+		t.Fatalf("image=a:1 objects = %v, want [app app-bare] (no cronjob/cleanup)", objects)
+	}
+	if got := objectCVEIDs(t, objects[0].(map[string]any)); len(got) != 2 || got[0] != "CVE-2024-0001" || got[1] != "CVE-2024-0002" {
+		t.Fatalf("image=a:1 deployment cves = %v", got)
+	}
+
+	// the other image's rows only contribute their own resources and the
+	// severity of their own matches
+	payload = getAffected(t, srv.Handler(), "/api/affected-resources?image=b:1")
+	objects = payload["objects"].([]any)
+	if len(objects) != 2 {
+		t.Fatalf("image=b:1 objects = %v, want 2", payload["objects"])
+	}
+	names := []string{objects[0].(map[string]any)["name"].(string), objects[1].(map[string]any)["name"].(string)}
+	if names[0] != "app" || names[1] != "cleanup" {
+		t.Fatalf("image=b:1 objects = %v, want [app cleanup]", names)
+	}
+	b1App := objects[0].(map[string]any)
+	b1Cves := b1App["cves"].([]any)
+	if len(b1Cves) != 1 || b1Cves[0].(map[string]any)["id"] != "CVE-2024-0002" || b1Cves[0].(map[string]any)["severity"] != "medium" {
+		t.Fatalf("image=b:1 deployment cves = %v, want [CVE-2024-0002 medium]", b1Cves)
+	}
+
+	// detail=0 leaves the CVE entries lean (the SPA dialog payload):
+	// no CVSS/EPSS/severity-source fields
+	payload = getAffected(t, srv.Handler(), "/api/affected-resources?detail=0")
+	if payload["url"] != "/api/affected-resources?detail=0" {
+		t.Fatalf("url with detail=0 = %v", payload["url"])
+	}
+	objects = payload["objects"].([]any)
+	first = objects[0].(map[string]any)
+	for _, c := range first["cves"].([]any) {
+		for _, key := range []string{"cvss", "epss", "epssPercentile", "severitySource"} {
+			if _, ok := c.(map[string]any)[key]; ok {
+				t.Fatalf("detail=0 payload leaks %q: %v", key, c)
+			}
+		}
+	}
+
+	// by default the detail is on: CVSS, EPSS and severity source are
+	// included in each CVE; for a CVE deduplicated across rows the
+	// highest-severity row provides them
+	payload = getAffected(t, srv.Handler(), "/api/affected-resources")
+	if payload["url"] != "/api/affected-resources" {
+		t.Fatalf("default url = %v", payload["url"])
+	}
+	objects = payload["objects"].([]any)
+	first = objects[0].(map[string]any)
+	firstCVEs := first["cves"].([]any)
+	c1 := firstCVEs[0].(map[string]any)
+	if c1["id"] != "CVE-2024-0001" {
+		t.Fatalf("first cve = %v, want CVE-2024-0001", c1["id"])
+	}
+	if c1["epss"] != 0.9 || c1["epssPercentile"] != 0.95 {
+		t.Fatalf("cve detail epss = %v/%v", c1["epss"], c1["epssPercentile"])
+	}
+	cvss := c1["cvss"].([]any)
+	if len(cvss) != 1 || cvss[0].(map[string]any)["baseScore"] != 9.8 {
+		t.Fatalf("cve detail cvss = %v", c1["cvss"])
+	}
+	if src := c1["severitySource"].(map[string]any); src["namespace"] != "nvd:cpe" || src["fromCvss"] != true {
+		t.Fatalf("cve detail severitySource = %v", c1["severitySource"])
+	}
+	c2 := firstCVEs[1].(map[string]any)
+	if c2["id"] != "CVE-2024-0002" || c2["severity"] != "high" {
+		t.Fatalf("second cve = %v", c2)
+	}
+	if c2["epss"] != 0.7 { // from the high-severity row, not the medium one (0.1)
+		t.Fatalf("dedup cve epss = %v, want 0.7 (highest severity row wins)", c2["epss"])
+	}
+	if src := c2["severitySource"].(map[string]any); src["namespace"] != "github:language:go" {
+		t.Fatalf("dedup cve severitySource = %v", c2["severitySource"])
+	}
+
+	// the url reflects the query string (self-describing for external tools)
+	payload = getAffected(t, srv.Handler(), "/api/affected-resources?severity=critical")
+	if payload["url"] != "/api/affected-resources?severity=critical" {
+		t.Fatalf("url with query = %v", payload["url"])
+	}
+	objects = payload["objects"].([]any)
+	if len(objects) != 2 {
+		t.Fatalf("critical objects = %v, want 2", payload["objects"])
+	}
+	if got := objectCVEIDs(t, objects[0].(map[string]any)); len(got) != 1 || got[0] != "CVE-2024-0001" {
+		t.Fatalf("critical deployment cves = %v, want [CVE-2024-0001]", got)
+	}
+
+	// invalid filters behave like /api/cves
+	req := httptest.NewRequest(http.MethodGet, "/api/affected-resources?epssMin=abc", nil)
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid filter -> %d, want 400", rec.Code)
+	}
+
+	// no workloads (e.g. --from-sbom): empty object list, not an error
+	empty := scanner.NewStore()
+	empty.SetImages([]string{"sbom:1"})
+	empty.Put(scanner.Result{Image: "sbom:1", Status: scanner.StatusScanned,
+		Cves: []scanner.CVE{{ID: "CVE-2024-0001", Severity: "high", PackageName: "pkg"}}})
+	srvNoInst := New(Options{Store: empty, SPA: []byte("<!-- EXPORT_DATA -->"), Mode: "test"})
+	payload = getAffected(t, srvNoInst.Handler(), "/api/affected-resources")
+	if objects := payload["objects"].([]any); len(objects) != 0 {
+		t.Fatalf("no-instance objects = %v, want []", payload["objects"])
+	}
+}

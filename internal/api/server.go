@@ -79,7 +79,7 @@ type Options struct {
 	// nil = always the leader (no leader election configured). When set,
 	// POST /api/scan on a non-leader replica responds 503.
 	AmLeader func() bool
-	DB           func() scanner.DBStatus // dynamic DB status (DB initializes in the background)
+	DB       func() scanner.DBStatus // dynamic DB status (DB initializes in the background)
 	// RefreshDB triggers a forced vulnerability DB update in the background
 	// (POST /api/db/update). It returns an error when an update is already
 	// in progress. Nil disables the endpoint (exports and tests).
@@ -175,6 +175,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/cves", s.handleCVEs)
 	mux.HandleFunc("GET /api/cves-page", s.handleCVEsPage)
 	mux.HandleFunc("GET /api/cves.csv", s.handleCVEsCSV)
+	mux.HandleFunc("GET /api/affected-resources", s.handleAffectedResources)
 	mux.HandleFunc("GET /api/named-vulns", s.handleNamedVulns)
 	mux.HandleFunc("GET /api/namespaces", s.handleNamespaces)
 	mux.HandleFunc("GET /api/artifacts", s.handleArtifacts)
@@ -789,6 +790,139 @@ func rowRunsInNamespace(row cveOut, namespace string) bool {
 		}
 	}
 	return false
+}
+
+/* ---------- affected resources ---------- */
+
+// affectedResourceKinds are the workload kinds reported by
+// /api/affected-resources, in display order. Standalone pods are excluded
+// (only resources that manage workloads are listed).
+var affectedResourceKinds = []string{"deployment", "statefulset", "daemonset", "replicaset", "job", "cronjob"}
+
+// affectedCVE is one vulnerability affecting a resource. The detail fields
+// (CVSS, EPSS and severity source) are populated by default (external tools
+// get the full data); detail=0 leaves them out — the SPA dialog asks for
+// the lean payload unless the user turns the details on.
+type affectedCVE struct {
+	ID             string                  `json:"id"`
+	Severity       string                  `json:"severity"`
+	Cvss           []scanner.CvssEntry     `json:"cvss,omitempty"`
+	EPSS           float64                 `json:"epss,omitempty"`
+	EPSSPercentile float64                 `json:"epssPercentile,omitempty"`
+	SeveritySource *scanner.SeveritySource `json:"severitySource,omitempty"`
+}
+
+// affectedResource is one workload (namespace + kind/name) affected by the
+// filtered CVEs, with the deduplicated list of CVEs affecting it.
+type affectedResource struct {
+	Namespace string        `json:"namespace"`
+	Kind      string        `json:"kind"`
+	Name      string        `json:"name"`
+	Cves      []affectedCVE `json:"cves"`
+}
+
+// affectedResources aggregates the filtered CVE rows into the workloads
+// they affect. The owner chain is resolved at discovery time (a pod of a
+// ReplicaSet of a Deployment reports deployment/x, a pod of a Job of a
+// CronJob reports cronjob/x), so each object appears once; CVEs are
+// deduplicated per object by ID (the highest severity wins, and with
+// detail=true the winning row also provides the CVSS/EPSS/severity-source
+// fields) and the objects are ordered by namespace, kind priority and name.
+func (s *Server) affectedResources(q url.Values, detail bool) ([]affectedResource, error) {
+	rows, err := s.filteredCVEs(q)
+	if err != nil {
+		return nil, err
+	}
+	kindRank := map[string]int{}
+	for i, k := range affectedResourceKinds {
+		kindRank[k] = i
+	}
+	// with the image filter, only the workloads running that image are
+	// affected resources (a row's Images list covers every image
+	// containing the CVE, not just the row's own image)
+	image := q.Get("image")
+	byObject := map[string]map[string]affectedCVE{}
+	meta := map[string]affectedResource{}
+	for _, row := range rows {
+		for _, ref := range row.Images {
+			if image != "" && ref.Image != image {
+				continue
+			}
+			if ref.Namespace == "" || ref.Controller == "" {
+				continue
+			}
+			kind, name, ok := strings.Cut(ref.Controller, "/")
+			if !ok || name == "" {
+				continue
+			}
+			if _, ok := kindRank[kind]; !ok {
+				continue
+			}
+			key := ref.Namespace + "\x00" + kind + "\x00" + name
+			cves, ok := byObject[key]
+			if !ok {
+				cves = map[string]affectedCVE{}
+				byObject[key] = cves
+				meta[key] = affectedResource{Namespace: ref.Namespace, Kind: kind, Name: name}
+			}
+			if prev, ok := cves[row.ID]; !ok || severityRank(row.Severity) < severityRank(prev.Severity) {
+				cve := affectedCVE{ID: row.ID, Severity: row.Severity}
+				if detail {
+					cve.Cvss = row.Cvss
+					cve.EPSS = row.EPSS
+					cve.EPSSPercentile = row.EPSSPercentile
+					cve.SeveritySource = row.SeveritySource
+				}
+				cves[row.ID] = cve
+			}
+		}
+	}
+	out := make([]affectedResource, 0, len(byObject))
+	for key, cves := range byObject {
+		obj := meta[key]
+		obj.Cves = make([]affectedCVE, 0, len(cves))
+		for _, c := range cves {
+			obj.Cves = append(obj.Cves, c)
+		}
+		sort.Slice(obj.Cves, func(i, j int) bool {
+			if ri, rj := severityRank(obj.Cves[i].Severity), severityRank(obj.Cves[j].Severity); ri != rj {
+				return ri < rj
+			}
+			return obj.Cves[i].ID < obj.Cves[j].ID
+		})
+		out = append(out, obj)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Namespace != out[j].Namespace {
+			return out[i].Namespace < out[j].Namespace
+		}
+		if ri, rj := kindRank[out[i].Kind], kindRank[out[j].Kind]; ri != rj {
+			return ri < rj
+		}
+		return out[i].Name < out[j].Name
+	})
+	return out, nil
+}
+
+// GET /api/affected-resources?image=&artifact=&severity=&exclude=&id=&fixed=1&namespace=&exclude-vex=1&kev=1&epssMin=&detail=0
+// Same filters as /api/cves: returns the workloads affected by the filtered
+// CVEs, each with its deduplicated CVE list, plus the request URL (so the
+// payload is self-describing for external tools). The CVSS vectors, EPSS
+// score/percentile and severity source of each CVE are included by default;
+// detail=0 leaves them out (the SPA dialog asks for the lean payload unless
+// the user turns the details on).
+func (s *Server) handleAffectedResources(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	objects, err := s.affectedResources(q, q.Get("detail") != "0")
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	url := r.URL.Path
+	if enc := q.Encode(); enc != "" {
+		url += "?" + enc
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"url": url, "objects": objects})
 }
 
 // namespaceNames returns the distinct namespaces of the workloads running

@@ -140,6 +140,10 @@ func (c *Client) Discover(ctx context.Context, namespaces []string, labelSelecto
 	if err != nil {
 		return nil, err
 	}
+	jobOwners, err := c.jobOwners(ctx, namespaces)
+	if err != nil {
+		return nil, err
+	}
 	allowed := namespaceSet(namespaces)
 
 	images := map[string]struct{}{}
@@ -156,7 +160,7 @@ func (c *Client) Discover(ctx context.Context, namespaces []string, labelSelecto
 			}
 		}
 		payloads := c.payloadsForPod(ctx, pod, saCache, payloadCache)
-		inst := Instance{Namespace: pod.Namespace, Controller: controllerFor(pod, rsOwners)}
+		inst := Instance{Namespace: pod.Namespace, Controller: controllerFor(pod, rsOwners, jobOwners)}
 
 		containers := make([]corev1.Container, 0, len(pod.Spec.Containers)+len(pod.Spec.InitContainers)+len(pod.Spec.EphemeralContainers))
 		containers = append(containers, pod.Spec.Containers...)
@@ -210,6 +214,33 @@ func (c *Client) replicaSetOwners(ctx context.Context, namespaces []string) (map
 	return owners, nil
 }
 
+// jobOwners maps "namespace/name" of every Job (in the given namespaces, or
+// all when empty) to the "kind/name" of the workload that owns it (usually a
+// CronJob). The Job's controller owner reference already names the CronJob,
+// so CronJobs themselves do not need to be listed.
+func (c *Client) jobOwners(ctx context.Context, namespaces []string) (map[string]string, error) {
+	jobs, err := c.cs.BatchV1().Jobs("").List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("list jobs: %w", err)
+	}
+	allowed := namespaceSet(namespaces)
+	owners := map[string]string{}
+	for i := range jobs.Items {
+		job := &jobs.Items[i]
+		if len(allowed) > 0 {
+			if _, ok := allowed[job.Namespace]; !ok {
+				continue
+			}
+		}
+		key := job.Namespace + "/" + job.Name
+		owners[key] = "job/" + job.Name
+		if ref := controllerRef(job.OwnerReferences); ref != nil {
+			owners[key] = strings.ToLower(ref.Kind) + "/" + ref.Name
+		}
+	}
+	return owners, nil
+}
+
 // Namespaces lists the namespaces of the cluster (sorted). Service accounts
 // without cluster-wide namespace permissions (e.g. the namespaced RBAC
 // mode) get an error from the API server; callers degrade gracefully.
@@ -250,11 +281,16 @@ func controllerRef(refs []metav1.OwnerReference) *metav1.OwnerReference {
 }
 
 // controllerFor resolves the human-readable controller of a pod, walking the
-// ReplicaSet -> Deployment owner chain.
-func controllerFor(pod *corev1.Pod, rsOwners map[string]string) string {
+// ReplicaSet -> Deployment and Job -> CronJob owner chains.
+func controllerFor(pod *corev1.Pod, rsOwners, jobOwners map[string]string) string {
 	if ref := controllerRef(pod.OwnerReferences); ref != nil {
-		if ref.Kind == "ReplicaSet" {
+		switch ref.Kind {
+		case "ReplicaSet":
 			if owner, ok := rsOwners[pod.Namespace+"/"+ref.Name]; ok {
+				return owner
+			}
+		case "Job":
+			if owner, ok := jobOwners[pod.Namespace+"/"+ref.Name]; ok {
 				return owner
 			}
 		}

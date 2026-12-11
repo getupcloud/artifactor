@@ -371,6 +371,40 @@ tr.expand-row:hover td { background: var(--bg); }
   border: 1px solid #e8a33d; font-weight: 600;
 }
 .vex-file { color: var(--muted); font-size: 11px; }
+/* affected resources dialog */
+.aff-url {
+  margin: 0; background: var(--bg); border: 1px solid var(--border); border-radius: 6px;
+  padding: 8px 10px; font: 12px/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  color: var(--muted); word-break: break-all; white-space: pre-wrap;
+}
+.aff-list { display: flex; flex-direction: column; gap: 6px; max-height: 56vh; overflow-y: auto; }
+.aff-item { background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; }
+.aff-head { display: flex; align-items: center; gap: 10px; cursor: pointer; }
+.aff-head .aff-name { font-weight: 600; }
+.aff-head .aff-ns { color: var(--muted); word-break: break-all; }
+.aff-head .aff-count { margin-left: auto; color: var(--muted); white-space: nowrap; }
+/* the generic .modal label stacks column-wise; the dialog toggle needs the
+   checkbox and its text on the same horizontal line, right below the URL */
+.modal label.aff-detail-toggle {
+  display: flex; flex-direction: row; align-items: center; gap: 6px;
+  font-size: 12.5px; color: var(--text); cursor: pointer;
+}
+.aff-cves { display: none; margin-top: 8px; }
+.aff-item.open .aff-cves { display: block; }
+/* one CVE per table row: severity, CVE id and — when the details are on —
+   the CVSS score, EPSS and severity source */
+.aff-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.aff-table th, .aff-table td {
+  padding: 4px 10px; text-align: left; border-bottom: 1px solid rgba(42,54,68,.5);
+  vertical-align: top; background: transparent;
+}
+.aff-table th {
+  font-size: 10.5px; text-transform: uppercase; letter-spacing: .5px;
+  color: var(--muted); position: static;
+}
+.aff-table tr:hover td { background: transparent; }
+.aff-table .badge { border-radius: 999px; padding: 0 7px; }
+.aff-detail { color: var(--muted); font-size: 11px; }
 .mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12px; }
 .pkgname { font-weight: 600; }
 .desc { color: var(--muted); max-width: 420px; }
@@ -390,6 +424,7 @@ tr.expand-row:hover td { background: var(--bg); }
   <span class="chip" id="last-chip">last scan: never</span>
   <span class="status-chip" id="status-line"></span>
   <span class="spacer"></span>
+  <button class="secondary" id="affected-btn" title="Show the workloads affected by the currently filtered CVEs (deployment, statefulset, daemonset, replicaset, job, cronjob)">Affected Resources</button>
   <button class="secondary" id="export-btn" title="Download this report as a single self-contained HTML file">HTML</button>
   <button class="secondary" id="csv-btn" title="Download the CVE report (current filters) as CSV">CSV</button>
   <button id="scan-btn" title="Scan every image in the cluster" disabled>Scan now</button>
@@ -508,6 +543,23 @@ tr.expand-row:hover td { background: var(--bg); }
     <div class="error" id="hist-error"></div>
     <div class="actions">
       <button class="secondary" id="hist-close">Close</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-overlay" id="affected-modal">
+  <div class="modal wide">
+    <h3>Affected Resources</h3>
+    <pre class="aff-url" id="aff-url" hidden></pre>
+    <label class="aff-detail-toggle" title="Fetch each CVE with its CVSS score, EPSS and severity source (the endpoint includes them by default; the dialog asks for the lean payload unless this is on)">
+      <input type="checkbox" id="aff-detail">
+      Show CVE details (CVSS, EPSS, severity source)
+    </label>
+    <div class="aff-list" id="aff-list"></div>
+    <div class="hint" id="aff-hint"></div>
+    <div class="error" id="aff-error"></div>
+    <div class="actions">
+      <button class="secondary" id="aff-close">Close</button>
     </div>
   </div>
 </div>
@@ -808,6 +860,8 @@ function snapshotAPI(path, data = SNAPSHOT) {
     }
     case "/api/namespaces":
       return Promise.resolve((data && data.namespaces) || []);
+    case "/api/affected-resources":
+      return Promise.resolve({ url: "", objects: affectedResourcesFrom(snapshotFilterCVEs(url.searchParams, data), url.searchParams.get("detail") !== "0", url.searchParams.get("image") || "") });
     case "/api/named-vulns":
       return Promise.resolve((data && data.namedVulns) || []);
     case "/api/artifacts": {
@@ -882,6 +936,7 @@ const fmtDuration = (sec) => {
 const historyDataPaths = new Set([
   "/api/status", "/api/images", "/api/cves", "/api/cves-page",
   "/api/namespaces", "/api/named-vulns", "/api/artifacts",
+  "/api/affected-resources",
 ]);
 
 async function api(path) {
@@ -1816,6 +1871,161 @@ function downloadCSVClient() {
   a.click();
   URL.revokeObjectURL(a.href);
 }
+
+/* ---------- affected resources ---------- */
+
+// AFFECTED_KINDS are the workload kinds of the dialog, in display order
+// (mirrors the server: standalone pods are excluded). The owner chains are
+// resolved at discovery time (ReplicaSet -> Deployment, Job -> CronJob), so
+// each resource appears once here.
+const AFFECTED_KINDS = ["deployment", "statefulset", "daemonset", "replicaset", "job", "cronjob"];
+const AFFECTED_KIND_RANK = Object.fromEntries(AFFECTED_KINDS.map((k, i) => [k, i]));
+
+// affectedResourcesFrom aggregates filtered CVE rows into the workloads
+// they affect, mirroring the server /api/affected-resources aggregation:
+// CVEs are deduplicated per object by ID (highest severity wins) and both
+// the objects and their CVE lists come out deterministically ordered. With
+// detail, each CVE also carries the CVSS/EPSS/severity-source fields of the
+// winning row (the endpoint default; the dialog requests detail=0 unless
+// the checkbox is on). A non-empty image restricts the resources to the
+// workloads running that image (a row's images list covers every image
+// containing the CVE).
+function affectedResourcesFrom(rows, detail = false, image = "") {
+  const byKey = new Map();
+  for (const c of rows) {
+    for (const ref of c.images || []) {
+      if (image && ref.image !== image) continue;
+      if (!ref.namespace || !ref.controller) continue;
+      const slash = ref.controller.indexOf("/");
+      if (slash <= 0) continue;
+      const kind = ref.controller.slice(0, slash);
+      const name = ref.controller.slice(slash + 1);
+      if (!name || !(kind in AFFECTED_KIND_RANK)) continue;
+      const key = ref.namespace + "\x00" + kind + "\x00" + name;
+      let obj = byKey.get(key);
+      if (!obj) { obj = { namespace: ref.namespace, kind, name, cves: new Map() }; byKey.set(key, obj); }
+      const prev = obj.cves.get(c.id);
+      const rank = SEV_RANK[c.severity] ?? 99;
+      if (!prev || rank < (SEV_RANK[prev.severity] ?? 99)) {
+        const entry = { id: c.id, severity: c.severity };
+        if (detail) {
+          if (c.cvss && c.cvss.length) entry.cvss = c.cvss;
+          if (c.epss) entry.epss = c.epss;
+          if (c.epssPercentile) entry.epssPercentile = c.epssPercentile;
+          if (c.severitySource) entry.severitySource = c.severitySource;
+        }
+        obj.cves.set(c.id, entry);
+      }
+    }
+  }
+  const objects = [...byKey.values()].map((o) => ({
+    namespace: o.namespace, kind: o.kind, name: o.name,
+    cves: [...o.cves.values()]
+      .sort((a, b) => ((SEV_RANK[a.severity] ?? 99) - (SEV_RANK[b.severity] ?? 99)) || a.id.localeCompare(b.id)),
+  }));
+  objects.sort((a, b) => a.namespace.localeCompare(b.namespace) ||
+    (AFFECTED_KIND_RANK[a.kind] - AFFECTED_KIND_RANK[b.kind]) || a.name.localeCompare(b.name));
+  return objects;
+}
+
+// affCVERow renders one CVE as a table row: severity, CVE id and — when
+// the payload carries them — the CVSS score, EPSS and severity source
+// (empty cells show "—" when the details are off).
+function affCVERow(c) {
+  const cvssEntries = c.cvss || [];
+  const cvssMax = maxCvss(c);
+  const cvssTitle = cvssEntries
+    .map((e) => "CVSS v" + (e.version || "?") + " " + (e.source || "unknown source") +
+      (e.vector ? " " + e.vector : "") + " = " + (e.baseScore || 0).toFixed(1))
+    .join("\n");
+  const epssText = c.epss
+    ? (c.epss * 100).toFixed(1) + "%" + (c.epssPercentile ? " (p" + (c.epssPercentile * 100).toFixed(0) + ")" : "")
+    : "";
+  const src = c.severitySource;
+  const srcText = src
+    ? (src.namespace || "unknown") + (src.fromCvss ? " · from CVSS" : " · vendor")
+    : "";
+  return "<tr>" +
+    '<td><span class="badge ' + esc(c.severity) + '">' + esc(c.severity) + "</span></td>" +
+    '<td class="mono">' + esc(c.id) + "</td>" +
+    (cvssMax
+      ? '<td class="mono" title="' + esc(cvssTitle) + '">' + cvssMax.toFixed(1) + "</td>"
+      : '<td class="mono">—</td>') +
+    (epssText
+      ? '<td title="EPSS: probability of exploitation in the next 30 days">' + esc(epssText) + "</td>"
+      : "<td>—</td>") +
+    (srcText
+      ? '<td title="Where the severity came from (vendor severity first, CVSS fallback)">' + esc(srcText) + "</td>"
+      : "<td>—</td>") +
+    "</tr>";
+}
+
+// renderAffected fills the dialog list: one expandable row per resource,
+// with the namespace, the CVE count and a table of its CVEs (with
+// headers; CVSS/EPSS/source cells are filled when the details are on).
+function renderAffected(objects) {
+  const list = $("aff-list");
+  list.innerHTML = "";
+  $("aff-hint").textContent = objects.length
+    ? ""
+    : "No affected resources match the current filters.";
+  for (const o of objects) {
+    const item = document.createElement("div");
+    item.className = "aff-item";
+    const head = document.createElement("div");
+    head.className = "aff-head";
+    head.innerHTML = '<span class="aff-name mono">' + esc(o.kind + "/" + o.name) + "</span>" +
+      '<span class="aff-ns">' + esc(o.namespace) + "</span>" +
+      '<span class="aff-count">' + o.cves.length + (o.cves.length === 1 ? " CVE" : " CVEs") + "</span>";
+    head.onclick = () => item.classList.toggle("open");
+    const cves = document.createElement("div");
+    cves.className = "aff-cves";
+    cves.innerHTML = '<table class="aff-table"><thead><tr>' +
+      "<th>Severity</th><th>CVE</th><th>CVSS</th><th>EPSS</th><th>Severity Source</th>" +
+      "</tr></thead><tbody>" + o.cves.map(affCVERow).join("") + "</tbody></table>";
+    item.appendChild(head);
+    item.appendChild(cves);
+    list.appendChild(item);
+  }
+}
+
+// loadAffected loads the affected resources of the current filters: live
+// mode queries /api/affected-resources (the URL is shown at the top of the
+// dialog for external tools), snapshot/history modes aggregate client-side.
+// The UI asks for the lean payload (detail=0) by default; the dialog
+// checkbox turns the CVE details on.
+async function loadAffected() {
+  $("aff-error").classList.remove("show");
+  const params = buildCVEsParams();
+  params.set("detail", $("aff-detail").checked ? "1" : "0");
+  // the URL line is only meaningful against a live backend
+  if (SNAPSHOT) {
+    $("aff-url").hidden = true;
+  } else {
+    const query = params.toString();
+    $("aff-url").hidden = false;
+    $("aff-url").textContent = "API: " + location.origin + "/api/affected-resources" + (query ? "?" + query : "");
+  }
+  let data;
+  try { data = await api("/api/affected-resources?" + params.toString()); }
+  catch (e) {
+    const err = $("aff-error");
+    err.textContent = "Failed to load affected resources" + (e && e.message ? ": " + e.message : ".");
+    err.classList.add("show");
+    renderAffected([]);
+    return;
+  }
+  renderAffected((data && data.objects) || []);
+}
+
+// openAffected opens the dialog and loads the affected resources.
+function openAffected() {
+  $("affected-modal").classList.add("show");
+  loadAffected();
+}
+$("affected-btn").onclick = openAffected;
+$("aff-detail").onchange = loadAffected;
+$("aff-close").onclick = () => $("affected-modal").classList.remove("show");
 
 /* ---------- cluster management ---------- */
 

@@ -24,6 +24,15 @@ release gets a section below; notable features are added to the
   restarts reuse the ~3.5Gi database instead of re-downloading it, and
   `dbUrl`/`DB_URL` (`--db-url`) pointing at an internal mirror of the DB
   distribution for air-gapped clusters (#32)
+- "Affected Resources" dialog and `/api/affected-resources` endpoint: the
+  workloads (deployment/statefulset/daemonset/replicaset/job/cronjob)
+  affected by the filtered CVEs, deduplicated via the pod owner chain
+  (ReplicaSet → Deployment, Job → CronJob resolved at discovery) and each
+  listing its CVE IDs; the endpoint URL shows at the top of the dialog;
+  each CVE includes CVSS/EPSS/severity-source by default (`detail=0`
+  leaves them out), and a dialog checkbox turns the details on in the UI
+  (shown in a per-object CVE table with Severity/CVE/CVSS/EPSS/Source
+  headers)
 - CVSS and severity source per CVE: `cvss` vectors (with NVD fallback)
   and `severitySource` (namespace + derived-from-CVSS flag) in the API,
   CSV and CVE detail view; READMEs document the vendor-severity-first /
